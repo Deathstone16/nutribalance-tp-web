@@ -1,12 +1,14 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { ExpressApiError, getSession, login } from '@/lib/express-api';
 
 export default function LoginForm() {
   const [busy, setBusy] = useState(false),
     [checking, setChecking] = useState(true),
     [error, setError] = useState('');
-  const [waitUntil, setWaitUntil] = useState(0);
+  const [waitUntil, setWaitUntil] = useState(0),
+    [visible, setVisible] = useState(false);
   const submitting = useRef(false),
     errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -54,32 +56,50 @@ export default function LoginForm() {
   }
   if (checking)
     return (
-      <p className="panel-login-checking" role="status">
+      <p className="nb-auth-checking" role="status">
         Revisando tu acceso…
       </p>
     );
   return (
-    <form onSubmit={submit} className="panel-login-form" aria-busy={busy}>
-      <label>
-        Correo electrónico
-        <input name="email" type="email" autoComplete="username" maxLength={254} required />
-      </label>
-      <label>
-        Contraseña
+    <form onSubmit={submit} className="nb-auth-form" aria-busy={busy}>
+      <label className="nb-field">
+        <span>Correo electrónico</span>
         <input
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          maxLength={256}
+          name="email"
+          type="email"
+          autoComplete="username"
+          spellCheck={false}
+          autoCapitalize="off"
+          maxLength={254}
           required
         />
       </label>
+      <label className="nb-field">
+        <span>Contraseña</span>
+        <span className="nb-password">
+          <input
+            name="password"
+            type={visible ? 'text' : 'password'}
+            autoComplete="current-password"
+            maxLength={256}
+            required
+          />
+          <button
+            type="button"
+            aria-label={visible ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            aria-pressed={visible}
+            onClick={() => setVisible((value) => !value)}
+          >
+            {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        </span>
+      </label>
       {error && (
-        <div ref={errorRef} tabIndex={-1} className="form-error" role="alert">
+        <div ref={errorRef} tabIndex={-1} className="nb-alert" role="alert">
           {error}
         </div>
       )}
-      <button className="btn" disabled={busy} type="submit">
+      <button className="nb-btn primary" disabled={busy} type="submit">
         {busy ? 'Ingresando…' : 'Ingresar al consultorio'}
       </button>
     </form>

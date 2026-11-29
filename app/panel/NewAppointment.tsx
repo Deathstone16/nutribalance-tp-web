@@ -77,13 +77,13 @@ export default function NewAppointment({
     >
       <p>Cargá un turno para un paciente que ya tiene ficha. Queda confirmado al guardar.</p>
       {selected ? (
-        <p className="express-dialog-subject">
+        <p className="nb-subject-line">
           <strong>{api.fullName(selected)}</strong>
           {selected.documentNumber && <span> · DNI {selected.documentNumber}</span>}{' '}
           {!initialPatient && (
             <button
               type="button"
-              className="textbutton"
+              className="nb-link"
               disabled={busy}
               onClick={() => {
                 setSelected(null);
@@ -102,7 +102,7 @@ export default function NewAppointment({
             <input
               value={search}
               disabled={busy}
-              placeholder="Buscar por nombre, apellido o DNI"
+              placeholder="Buscar por nombre, apellido o DNI…"
               onChange={(event) => setSearch(event.target.value)}
             />
           </label>
@@ -111,12 +111,12 @@ export default function NewAppointment({
           ) : found?.error ? (
             <p role="alert">{found.error}</p>
           ) : (
-            <div className="express-patient-picker">
+            <div className="nb-picker">
               {found?.data.map((patient) => (
                 <button
                   type="button"
                   key={patient.id}
-                  className="express-choice"
+                  className="nb-choice"
                   onClick={() => setSelected(patient)}
                 >
                   <span>
@@ -183,15 +183,15 @@ export default function NewAppointment({
         </div>
       </fieldset>
       {error ? (
-        <div className="form-error" role="alert">
+        <div className="nb-alert" role="alert">
           {message(error)}
         </div>
       ) : null}
-      <div className="modal-footer">
-        <button className="btn secondary" disabled={busy} type="button" onClick={onCancel}>
+      <div className="nb-dialog-actions">
+        <button className="nb-btn ghost" disabled={busy} type="button" onClick={onCancel}>
           Cancelar
         </button>
-        <button className="btn" disabled={busy || !selected || !slot} type="submit">
+        <button className="nb-btn primary" disabled={busy || !selected || !slot} type="submit">
           <Check size={17} />
           {busy ? 'Guardando…' : 'Crear turno'}
         </button>

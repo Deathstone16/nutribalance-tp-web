@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, CalendarCheck } from 'lucide-react';
 import LoginForm from '@/components/public/LoginForm';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
@@ -10,30 +10,31 @@ export const metadata: Metadata = {
 /** Acceso con el mismo lenguaje visual que el panel, sin mostrar el panel. */
 export default function Login() {
   return (
-    <div className="panel-login">
-      <a className="skip-link" href="#contenido">
+    <div className="nb-auth">
+      <a className="nb-skip" href="#contenido">
         Saltar al formulario de acceso
       </a>
-      <main id="contenido" className="panel-login-main">
-        <Link href="/" className="panel-login-brand">
-          nutri<em>balance</em>
-          <span>.</span>
+      <header className="nb-auth-top">
+        <Link href="/" className="nb-brand">
+          <span className="nb-logo" aria-hidden="true">
+            <CalendarCheck size={17} />
+          </span>
+          <span translate="no">NutriBalance</span>
         </Link>
-        <section className="panel-login-card" aria-labelledby="login-title">
+        <Link href="/" className="nb-link">
+          <ArrowLeft size={15} aria-hidden="true" />
+          Volver al sitio
+        </Link>
+      </header>
+      <main id="contenido" className="nb-auth-main">
+        <section className="nb-auth-card" aria-labelledby="login-title">
           <h1 id="login-title">Ingresá a tu consultorio</h1>
-          <p>
-            Usá los datos de tu cuenta profesional para gestionar pacientes, turnos e historias de
-            consulta.
-          </p>
+          <p>Tu agenda, tus pacientes y sus historias de consulta, en un solo lugar.</p>
           <LoginForm />
-          <p className="panel-login-request">
-            ¿Querés pedir una consulta? <Link href="/solicitar-turno">Solicitar turno</Link>
+          <p className="nb-auth-alt">
+            ¿Sos paciente? <Link href="/solicitar-turno">Solicitá un turno</Link>
           </p>
         </section>
-        <Link href="/" className="back-link">
-          <ArrowLeft size={16} />
-          Volver al inicio
-        </Link>
       </main>
     </div>
   );

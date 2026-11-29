@@ -1,6 +1,5 @@
 'use client';
 import {
-  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -10,28 +9,32 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
+  CalendarCheck,
   CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  FileText,
-  Leaf,
-  LayoutDashboard,
+  Copy,
+  Home,
+  List,
   LogOut,
-  Menu,
+  Mail,
+  Pencil,
+  Phone,
   Plus,
+  RefreshCw,
   Search,
   Settings,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import * as api from '@/lib/express-api';
-import Avatar from '@/components/ui/PatientAvatar';
-import Badge from '@/components/ui/NutriBadge';
 import NewAppointment from './NewAppointment';
 
 type Screen = 'Resumen' | 'Pacientes' | 'Agenda' | 'Ficha' | 'Configuración';
@@ -46,27 +49,24 @@ type Summary = {
   patients: api.Page<api.Patient>;
   today: api.Page<api.Appointment>;
   pending: api.Page<api.Appointment>;
+  week: api.Page<api.Appointment>;
 };
+type FocusInfo = { id: string; patient: api.Patient | null; visits: api.Consultation[] };
 const statusLabels: Record<api.AppointmentStatus, string> = {
   pending: 'Pendiente',
   confirmed: 'Confirmado',
   attended: 'Atendido',
   cancelled: 'Cancelado',
 };
-const statusBadge = (status: api.AppointmentStatus) => (
-  <Badge tone={status === 'pending' ? 'amber' : status === 'cancelled' ? 'neutral' : 'green'}>
-    {statusLabels[status]}
-  </Badge>
-);
+const NAV = [
+  { screen: 'Resumen', label: 'Hoy', icon: Home },
+  { screen: 'Agenda', label: 'Agenda', icon: CalendarDays },
+  { screen: 'Pacientes', label: 'Pacientes', icon: Users },
+  { screen: 'Configuración', label: 'Configuración', icon: Settings },
+] as const;
 /** Una solicitud pendiente solo puede confirmarse cuando la persona confirmó su correo. */
 const awaitingEmail = (appointment: api.Appointment) =>
   appointment.status === 'pending' && !appointment.contactEmailConfirmed;
-const appointmentBadge = (appointment: api.Appointment) =>
-  awaitingEmail(appointment) ? (
-    <Badge tone="neutral">Correo sin confirmar</Badge>
-  ) : (
-    statusBadge(appointment.status)
-  );
 const emptyPage = <T,>(): api.Page<T> => ({
   data: [],
   meta: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
@@ -81,12 +81,46 @@ const contactLine = (appointment: api.Appointment) =>
   ]
     .filter(Boolean)
     .join(' · ');
-const patientMatch = (appointment: api.Appointment) =>
-  appointment.status === 'pending' ? (
-    <span className={appointment.patientId ? 'patient-match known' : 'patient-match'}>
-      {appointment.patientId ? 'Paciente existente' : 'Sin ficha'}
-    </span>
-  ) : null;
+const dayOf = (instant: string) => api.localDate(new Date(instant));
+const minutesOf = (instant: string) => {
+  const [hours, minutes] = api.localTime(instant).split(':').map(Number);
+  return hours * 60 + minutes;
+};
+const nowMinutes = () => minutesOf(new Date().toISOString());
+const byStart = (a: api.Appointment, b: api.Appointment) => a.startsAt.localeCompare(b.startsAt);
+const longDate = (date: string) => {
+  const text = new Intl.DateTimeFormat('es-AR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(new Date(date + 'T12:00:00'));
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const shortDate = (date: string, today: string) =>
+  date === today
+    ? 'Hoy'
+    : date === addDaysSafe(today, 1)
+      ? 'Mañana'
+      : new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: 'numeric', month: 'short' })
+          .format(new Date(date + 'T12:00:00'))
+          .replace(/\./g, '');
+const addDaysSafe = (date: string, days: number) => api.addDays(date, days);
+const weekday = (date: string) =>
+  new Intl.DateTimeFormat('es-AR', { weekday: 'short' })
+    .format(new Date(date + 'T12:00:00'))
+    .replace('.', '');
+const kg = (value: number) =>
+  new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(value) + ' kg';
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('');
+const TINTS = ['blue', 'teal', 'slate', 'coral'] as const;
+const tint = (name: string) =>
+  TINTS[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % TINTS.length];
 /** Datos de una solicitud para precargar una ficha nueva. */
 function patientFromAppointment(appointment: api.Appointment): Partial<api.Patient> {
   const [firstName = '', ...rest] = appointment.contactName.trim().split(/\s+/);
@@ -103,6 +137,23 @@ function ageFrom(birthDate: string, today: string) {
     [ty, tm, td] = today.split('-').map(Number);
   return ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0);
 }
+/** Reparte turnos superpuestos en carriles para dibujarlos sin taparse. */
+function layoutLanes(list: api.Appointment[]) {
+  const ends: number[] = [];
+  const items = [...list].sort(byStart).map((appointment) => {
+    const start = minutesOf(appointment.startsAt),
+      end = Math.max(start + 20, minutesOf(appointment.endsAt));
+    let lane = ends.findIndex((value) => value <= start);
+    if (lane < 0) {
+      lane = ends.length;
+      ends.push(end);
+    } else ends[lane] = end;
+    return { appointment, start, end, lane };
+  });
+  const firstHour = Math.min(8, ...items.map((item) => Math.floor(item.start / 60))),
+    lastHour = Math.max(20, ...items.map((item) => Math.ceil(item.end / 60)));
+  return { items, lanes: Math.max(1, ends.length), firstHour, lastHour };
+}
 
 export default function ExpressDashboard() {
   const today = api.localDate();
@@ -110,15 +161,20 @@ export default function ExpressDashboard() {
     [checking, setChecking] = useState(true),
     [accessError, setAccessError] = useState('');
   const [screen, setScreen] = useState<Screen>('Resumen'),
-    [mobile, setMobile] = useState(false),
     [version, setVersion] = useState(0);
   const [summary, setSummary] = useState<Summary | null>(null),
-    [patients, setPatients] = useState(apiEmptyPatients),
+    [patients, setPatients] = useState(() => emptyPage<api.Patient>()),
     [appointments, setAppointments] = useState(() => emptyPage<api.Appointment>());
   const [search, setSearch] = useState(''),
     [patientPage, setPatientPage] = useState(1),
     [appointmentPage, setAppointmentPage] = useState(1),
     [status, setStatus] = useState('');
+  const [agendaView, setAgendaView] = useState<'dia' | 'lista'>('dia'),
+    [day, setDay] = useState(today),
+    [agendaSelected, setAgendaSelected] = useState(''),
+    [focusId, setFocusId] = useState(''),
+    [focusInfo, setFocusInfo] = useState<FocusInfo | null>(null),
+    [minute, setMinute] = useState(nowMinutes);
   const [from, setFrom] = useState(today),
     [to, setTo] = useState(api.addDays(today, 6));
   const [patient, setPatient] = useState<api.Patient | null>(null),
@@ -148,6 +204,10 @@ export default function ExpressDashboard() {
     setOpenVisits((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
+  useEffect(() => {
+    const timer = setInterval(() => setMinute(nowMinutes()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const checkSession = useCallback(async () => {
     setChecking(true);
@@ -186,29 +246,35 @@ export default function ExpressDashboard() {
     const run = async () => {
       try {
         if (screen === 'Resumen') {
-          const [people, day, pending] = await Promise.all([
+          const [people, todayList, pending, week] = await Promise.all([
             api.listPatients('', 1, controller.signal),
             api.listAppointments(today, today, 1, '', controller.signal),
             api.listAppointments(today, api.addDays(today, 30), 1, 'pending', controller.signal),
+            api.listAppointments(today, api.addDays(today, 6), 1, '', controller.signal),
           ]);
           if (sequence === requestSequence.current)
-            setSummary({ patients: people, today: day, pending });
+            setSummary({ patients: people, today: todayList, pending, week });
         } else if (screen === 'Pacientes') {
           const result = await api.listPatients(search, patientPage, controller.signal);
           if (sequence === requestSequence.current) setPatients(result);
         } else if (screen === 'Agenda') {
-          if (!from || !to || from > to || to > api.addDays(from, 30))
-            throw new Error(
-              'Elegí un período de hasta 31 días, con la fecha final después de la inicial.',
+          if (agendaView === 'dia') {
+            const result = await api.listAppointments(day, day, 1, status, controller.signal);
+            if (sequence === requestSequence.current) setAppointments(result);
+          } else {
+            if (!from || !to || from > to || to > api.addDays(from, 30))
+              throw new Error(
+                'Elegí un período de hasta 31 días, con la fecha final después de la inicial.',
+              );
+            const result = await api.listAppointments(
+              from,
+              to,
+              appointmentPage,
+              status,
+              controller.signal,
             );
-          const result = await api.listAppointments(
-            from,
-            to,
-            appointmentPage,
-            status,
-            controller.signal,
-          );
-          if (sequence === requestSequence.current) setAppointments(result);
+            if (sequence === requestSequence.current) setAppointments(result);
+          }
         } else if (screen === 'Ficha' && patient) {
           const result = await api.listConsultations(patient.id, historyPage);
           if (sequence === requestSequence.current) setHistory(result);
@@ -234,36 +300,61 @@ export default function ExpressDashboard() {
     to,
     appointmentPage,
     status,
+    agendaView,
+    day,
     patient?.id,
     historyPage,
     version,
     today,
   ]);
 
+  // Turno destacado en "Hoy": el elegido, o el próximo que todavía no terminó.
+  const todayList = (summary?.today.data ?? []).slice().sort(byStart);
+  const nextUp = todayList.find(
+    (item) =>
+      item.status !== 'cancelled' && item.status !== 'attended' && minutesOf(item.endsAt) > minute,
+  );
+  const focus = todayList.find((item) => item.id === focusId) ?? nextUp ?? null;
+  const focusPatientId = focus?.patientId ?? '';
+  useEffect(() => {
+    if (!focusPatientId) return;
+    let active = true;
+    Promise.all([api.getPatient(focusPatientId), api.listConsultations(focusPatientId, 1)])
+      .then(([value, visits]) => {
+        if (active) setFocusInfo({ id: focusPatientId, patient: value, visits: visits.data });
+      })
+      .catch(() => {
+        if (active) setFocusInfo({ id: focusPatientId, patient: null, visits: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [focusPatientId, version]);
+  const focusDetails = focusInfo?.id === focusPatientId ? focusInfo : null;
+
   function navigate(next: Screen) {
     detailSequence.current++;
     setScreen(next);
-    setMobile(false);
     setLoadError('');
   }
-  function openTodayAgenda() {
-    setFrom(today);
-    setTo(today);
+  function openDay(date: string, appointmentId = '') {
+    setDay(date);
+    setAgendaView('dia');
     setStatus('');
-    setAppointmentPage(1);
+    setAgendaSelected(appointmentId);
     navigate('Agenda');
   }
   function openPendingAgenda() {
     setFrom(today);
     setTo(api.addDays(today, 30));
     setStatus('pending');
+    setAgendaView('lista');
     setAppointmentPage(1);
     navigate('Agenda');
   }
   async function openPatient(patientId: string) {
     const sequence = ++detailSequence.current;
     setScreen('Ficha');
-    setMobile(false);
     setPatient(null);
     setHistory(emptyPage());
     setHistoryPage(1);
@@ -313,11 +404,6 @@ export default function ExpressDashboard() {
     try {
       await api.logout();
       setSession(null);
-      setPatient(null);
-      setSummary(null);
-      setPatients(apiEmptyPatients());
-      setAppointments(emptyPage());
-      setHistory(emptyPage());
       window.location.replace('/ingresar');
     } catch (e) {
       if (e instanceof api.ExpressApiError && e.status === 401)
@@ -401,660 +487,717 @@ export default function ExpressDashboard() {
       setLoadError(message(e));
     }
   }
+  async function copyBookingLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + '/solicitar-turno');
+      setToast('Enlace copiado');
+    } catch {
+      setToast('No pudimos copiar el enlace. Copialo desde la barra del navegador.');
+    }
+  }
 
   if (checking)
     return (
-      <div className="connection-screen" role="status">
-        <Leaf size={32} />
-        <h1>Cargando tu consultorio</h1>
-        <p>Preparando tu espacio de trabajo…</p>
+      <div className="nb-connect" role="status">
+        <span className="nb-logo" aria-hidden="true">
+          <CalendarCheck size={22} />
+        </span>
+        <h1>Abriendo tu consultorio</h1>
+        <p>Preparando la agenda de hoy…</p>
       </div>
     );
   if (accessError)
     return (
-      <div className="connection-screen" role="alert">
+      <div className="nb-connect" role="alert">
         <h1>No pudimos abrir el consultorio</h1>
         <p>{accessError}</p>
-        <button className="btn" onClick={() => void checkSession()}>
+        <button className="nb-btn primary" onClick={() => void checkSession()}>
           Volver a intentar
         </button>
-        <a href="/ingresar">Volver al acceso</a>
+        <a className="nb-link" href="/ingresar">
+          Volver al acceso
+        </a>
       </div>
     );
   if (!session)
     return (
-      <div className="connection-screen" role="status">
+      <div className="nb-connect" role="status">
         Abriendo el acceso profesional…
       </div>
     );
-  const nav = [
-    { label: 'Resumen', icon: LayoutDashboard },
-    { label: 'Pacientes', icon: Users },
-    { label: 'Agenda', icon: CalendarDays },
-    { label: 'Configuración', icon: Settings },
-  ] as const;
-  const title =
-    screen === 'Resumen'
-      ? 'Hoy en el consultorio'
-      : screen === 'Ficha'
-        ? patient
-          ? api.fullName(patient)
-          : 'Ficha del paciente'
-        : screen === 'Configuración'
-          ? 'Tu consultorio'
-          : screen;
+
+  const firstName = session.user.displayName.split(/\s+/)[0] || 'de nuevo';
   const patientBase =
     modal?.kind === 'patient'
       ? (modal.patient ??
         (modal.appointment ? patientFromAppointment(modal.appointment) : undefined))
       : undefined;
-  const empty = (text: string) => (
-    <div className="empty">
-      <FileText size={28} />
-      <p>{text}</p>
+  const activeNav = screen === 'Ficha' ? 'Pacientes' : screen;
+
+  const patientMatch = (appointment: api.Appointment) =>
+    appointment.status === 'pending' ? (
+      <span className={appointment.patientId ? 'nb-match known' : 'nb-match'}>
+        {appointment.patientId ? 'Paciente existente' : 'Sin ficha'}
+      </span>
+    ) : null;
+  const appointmentActions = (appointment: api.Appointment, onDark = false) => {
+    const future = dayOf(appointment.startsAt) > today;
+    const solid = onDark ? 'nb-btn light' : 'nb-btn primary',
+      soft = onDark ? 'nb-btn glass' : 'nb-btn ghost';
+    return (
+      <div className="nb-actions-row">
+        {appointment.status === 'confirmed' && appointment.patientId && (
+          <button
+            className={solid}
+            disabled={future}
+            title={future ? 'Disponible a partir del día del turno' : undefined}
+            onClick={() => void registerFromAppointment(appointment)}
+          >
+            Registrar consulta
+          </button>
+        )}
+        {appointment.status === 'pending' && appointment.contactEmailConfirmed && (
+          <button className={solid} onClick={() => openModal({ kind: 'confirm', appointment })}>
+            Confirmar turno
+          </button>
+        )}
+        {appointment.patientId && (
+          <button className={soft} onClick={() => void openPatient(appointment.patientId!)}>
+            Ver ficha
+          </button>
+        )}
+        {['pending', 'confirmed'].includes(appointment.status) && (
+          <button
+            className={onDark ? 'nb-link on-dark' : 'nb-link danger'}
+            onClick={() => openModal({ kind: 'cancel', appointment })}
+          >
+            Cancelar turno
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const errorTile = loadError && (
+    <div className="nb-alert" role="alert">
+      <AlertTriangle size={18} aria-hidden="true" />
+      <div>
+        <p>{loadError}</p>
+        <div className="nb-actions-row">
+          <button className="nb-btn ghost small" onClick={refresh}>
+            Volver a intentar
+          </button>
+          <a className="nb-link" href="/ingresar" target="_blank" rel="noopener noreferrer">
+            Volver a ingresar
+          </a>
+        </div>
+      </div>
     </div>
   );
-  const appointmentList = (list: api.Appointment[], showDate = true) =>
-    list.length ? (
-      <div className="express-appointments">
-        {list.map((appointment) => (
-          <article className="appointment-row" key={appointment.id}>
-            <div className="time">
-              <strong>{api.localTime(appointment.startsAt)}</strong>
-              {showDate && (
-                <small>{api.dateText(api.localDate(new Date(appointment.startsAt)))}</small>
-              )}
-            </div>
-            <div className="grow">
-              <strong>{appointment.contactName}</strong>
-              <small>{contactLine(appointment)}</small>
-              {patientMatch(appointment)}
-            </div>
-            {appointmentBadge(appointment)}
-            <div className="express-row-actions">
-              {awaitingEmail(appointment) && (
-                <small className="express-awaiting">
-                  Esperando que la persona confirme su correo.
-                </small>
-              )}
-              {appointment.patientId && (
-                <button
-                  className="textbutton"
-                  onClick={() => void openPatient(appointment.patientId!)}
-                >
-                  Abrir ficha <ArrowUpRight size={16} />
-                </button>
-              )}
-              {appointment.status === 'pending' && appointment.contactEmailConfirmed && (
-                <button
-                  className="btn secondary"
-                  onClick={() => openModal({ kind: 'confirm', appointment })}
-                >
-                  Confirmar
-                </button>
-              )}
-              {appointment.status === 'confirmed' && appointment.patientId && (
-                <button
-                  className="btn"
-                  disabled={api.localDate(new Date(appointment.startsAt)) > today}
-                  title={
-                    api.localDate(new Date(appointment.startsAt)) > today
-                      ? 'Disponible a partir del día del turno'
-                      : undefined
-                  }
-                  onClick={() => void registerFromAppointment(appointment)}
-                >
-                  Registrar consulta
-                </button>
-              )}
-              {['pending', 'confirmed'].includes(appointment.status) && (
-                <button
-                  className="textbutton cancel-action"
-                  onClick={() => openModal({ kind: 'cancel', appointment })}
-                >
-                  Cancelar turno
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
-      </div>
-    ) : (
-      empty('No hay turnos en este período.')
-    );
 
   return (
-    <div className="app express-workspace">
-      <a className="skip-link" href="#panel-contenido">
+    <div className="nb">
+      <a className="nb-skip" href="#panel-contenido">
         Saltar al contenido principal
       </a>
-      <aside id="consultorio-navigation" className={mobile ? 'sidebar open' : 'sidebar'}>
-        <button className="brand brand-button" onClick={() => navigate('Resumen')}>
-          nutri<em>balance</em>
-          <span className="brand-dot">.</span>
+      <header className="nb-top">
+        <button className="nb-brand" onClick={() => navigate('Resumen')}>
+          <span className="nb-logo" aria-hidden="true">
+            <CalendarCheck size={17} />
+          </span>
+          <span translate="no">NutriBalance</span>
         </button>
-        <div className="workspace">
-          <span className="workspace-logo">MP</span>
-          <div>
-            <strong>NutriBalance</strong>
-            <small>Espacio profesional</small>
-          </div>
-        </div>
-        <small className="nav-label">CONSULTORIO</small>
-        <nav aria-label="Consultorio">
-          {nav.map(({ label, icon: Icon }) => (
+        <nav className="nb-tabs" aria-label="Secciones del consultorio">
+          {NAV.map(({ screen: target, label, icon: Icon }) => (
             <button
-              key={label}
-              className={
-                screen === label || (screen === 'Ficha' && label === 'Pacientes')
-                  ? 'nav-item selected'
-                  : 'nav-item'
-              }
-              onClick={() => navigate(label)}
+              key={target}
+              aria-current={activeNav === target ? 'page' : undefined}
+              onClick={() => navigate(target)}
             >
-              <Icon size={19} />
+              <Icon size={17} aria-hidden="true" />
               {label}
             </button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          <button className="nav-item" disabled={saving} onClick={() => void signOut()}>
-            <LogOut size={17} />
-            Cerrar sesión
-          </button>
-          <div className="help-card">
-            <Leaf size={20} />
-            <strong>Menos tareas. Más cuidado.</strong>
-            <p>Todo lo importante, en un mismo lugar.</p>
-          </div>
-          <div className="profile">
-            <Avatar name="Mauricio Pelozo" />
-            <div>
-              <strong>Mauricio Pelozo</strong>
-              <small>Nutricionista</small>
-            </div>
-          </div>
-        </div>
-      </aside>
-      <div className="main">
-        <header className="topbar">
+        <form
+          className="nb-search"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            navigate('Pacientes');
+          }}
+        >
+          <Search size={17} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Buscar pacientes por nombre, apellido o DNI"
+            placeholder="Buscar paciente o DNI…"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPatientPage(1);
+              if (screen !== 'Pacientes') navigate('Pacientes');
+            }}
+          />
+        </form>
+        <div className="nb-top-actions">
           <button
-            className="iconbtn mobile-menu"
-            aria-label={mobile ? 'Cerrar menú' : 'Abrir menú'}
-            aria-expanded={mobile}
-            aria-controls="consultorio-navigation"
-            onClick={() => setMobile(!mobile)}
+            className="nb-icon"
+            aria-label="Actualizar datos"
+            disabled={saving || loading}
+            onClick={refresh}
           >
-            <Menu />
+            <RefreshCw size={18} />
           </button>
-          <div className="breadcrumb">
-            <a href="/">NutriBalance</a>
-            <ChevronRight size={14} />
-            <strong>{screen === 'Ficha' ? 'Pacientes / Ficha' : screen}</strong>
-          </div>
-          <div className="top-actions">
-            <button className="textbutton" disabled={saving || loading} onClick={refresh}>
-              Actualizar
-            </button>
-            <Avatar name="Mauricio Pelozo" />
-          </div>
-        </header>
-        <main id="panel-contenido" tabIndex={-1}>
-          <div className="page-heading">
-            <div>
-              <h1>{title}</h1>
-              <p className="page-date">{api.dateText(today)}</p>
-              <p>
-                {screen === 'Resumen'
-                  ? 'Buen día, Mauricio. Tu agenda y tus seguimientos, a mano.'
-                  : screen === 'Pacientes'
-                    ? 'Cada persona, su historia. Todo a un clic.'
-                    : screen === 'Ficha'
-                      ? 'Historia clínica y seguimiento personalizado.'
-                      : 'Organizá tu atención con claridad.'}
-              </p>
-            </div>
-            <div className="heading-actions">
-              {screen === 'Ficha' && patient ? (
-                <>
-                  <button
-                    className="btn secondary"
-                    onClick={() => openModal({ kind: 'appointment', patient })}
-                  >
-                    <CalendarDays size={17} />
-                    Nuevo turno
-                  </button>
-                  <button className="btn" onClick={() => openModal({ kind: 'consultation' })}>
-                    <Plus size={17} />
-                    Registrar consulta
-                  </button>
-                </>
-              ) : screen === 'Agenda' ? (
-                <button className="btn" onClick={() => openModal({ kind: 'appointment' })}>
-                  <Plus size={17} />
-                  Nuevo turno
-                </button>
-              ) : (
-                screen !== 'Configuración' && (
-                  <button className="btn" onClick={() => openModal({ kind: 'patient' })}>
-                    <Plus size={17} />
-                    Nuevo paciente
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-          {loadError && (
-            <div className="form-error" role="alert">
-              {loadError}
-              <div className="express-inline-actions">
-                <button className="textbutton" onClick={refresh}>
-                  Volver a intentar
-                </button>
-                <a href="/ingresar" target="_blank" rel="noopener noreferrer">
-                  Volver a ingresar
-                </a>
+          <button className="nb-btn primary" onClick={() => openModal({ kind: 'appointment' })}>
+            <Plus size={17} aria-hidden="true" />
+            <span className="nb-hide-sm">Nuevo turno</span>
+            <span className="sr-only nb-show-sm">Nuevo turno</span>
+          </button>
+          <span className={'nb-avatar t-blue'} aria-hidden="true">
+            {initials(session.user.displayName)}
+          </span>
+        </div>
+      </header>
+
+      <main id="panel-contenido" className="nb-main" tabIndex={-1}>
+        {screen === 'Resumen' && (
+          <>
+            <div className="nb-hello">
+              <div>
+                <h1>Hola, {firstName}</h1>
+                <p>
+                  {longDate(today)}
+                  {summary &&
+                    ` · ${summary.today.meta.total} ${summary.today.meta.total === 1 ? 'turno' : 'turnos'} hoy`}
+                </p>
               </div>
             </div>
-          )}
-          {loading && (
-            <div className="express-loading" role="status">
-              Cargando información…
-            </div>
-          )}
-          {!loading && !loadError && screen === 'Resumen' && summary && (
-            <>
-              <div className="express-stats">
-                <button className="express-stat" onClick={openTodayAgenda}>
-                  <CalendarDays size={20} />
-                  <span>
-                    <strong>{summary.today.meta.total}</strong>
-                    <small>Turnos hoy</small>
-                  </span>
-                </button>
-                <button className="express-stat" onClick={openPendingAgenda}>
-                  <Clock size={20} />
-                  <span>
-                    <strong>{summary.pending.meta.total}</strong>
-                    <small>Solicitudes por confirmar</small>
-                  </span>
-                </button>
-                <button className="express-stat" onClick={() => navigate('Pacientes')}>
-                  <Users size={20} />
-                  <span>
-                    <strong>{summary.patients.meta.total}</strong>
-                    <small>Pacientes registrados</small>
-                  </span>
-                </button>
+            {errorTile}
+            {loading && !summary ? (
+              <div className="nb-bento" aria-hidden="true">
+                <div className="nb-tile nb-skel nb-hero" />
+                <div className="nb-tile nb-skel nb-span2" />
+                <div className="nb-tile nb-skel" />
+                <div className="nb-tile nb-skel" />
               </div>
-              <div className="express-summary-grid">
-                <section className="card appointments-card">
-                  <div className="section-head">
-                    <div>
-                      <h3>Agenda de hoy</h3>
-                      <p>{api.dateText(today)}</p>
+            ) : (
+              summary && (
+                <div className="nb-bento">
+                  <FocusTile
+                    appointment={focus}
+                    isNext={!!focus && focus.id === nextUp?.id}
+                    details={focusDetails}
+                    today={today}
+                    minute={minute}
+                    chip={focus ? <StatusChip appointment={focus} /> : null}
+                    match={focus ? patientMatch(focus) : null}
+                    actions={focus ? appointmentActions(focus, true) : null}
+                    upcoming={
+                      summary.week.data
+                        .slice()
+                        .sort(byStart)
+                        .find(
+                          (item) =>
+                            item.status !== 'cancelled' && dayOf(item.startsAt) > today,
+                        ) ?? null
+                    }
+                    onOpenUpcoming={(item) => openDay(dayOf(item.startsAt), item.id)}
+                    onNew={() => openModal({ kind: 'appointment' })}
+                  />
+                  <section className="nb-tile nb-span2" aria-labelledby="tile-day">
+                    <div className="nb-tile-head">
+                      <h2 id="tile-day">Tu día</h2>
+                      <button className="nb-link" onClick={() => openDay(today)}>
+                        Ver agenda <ArrowUpRight size={15} aria-hidden="true" />
+                      </button>
                     </div>
-                    <button className="textbutton" onClick={openTodayAgenda}>
-                      Ver agenda <ArrowUpRight size={17} />
-                    </button>
-                  </div>
-                  {appointmentList(summary.today.data, false)}
-                </section>
-                <div className="express-summary-side">
-                  <section className="card">
-                    <div className="section-head">
-                      <div>
-                        <h3>Solicitudes por confirmar</h3>
-                        <p>Próximos 31 días.</p>
-                      </div>
+                    <DayStrip
+                      list={todayList}
+                      minute={minute}
+                      selectedId={focus?.id ?? ''}
+                      onSelect={setFocusId}
+                    />
+                  </section>
+                  <section className="nb-tile" aria-labelledby="tile-pending">
+                    <div className="nb-tile-head">
+                      <h2 id="tile-pending">
+                        Por confirmar <span className="nb-count">{summary.pending.meta.total}</span>
+                      </h2>
                       {summary.pending.meta.total > 0 && (
-                        <button className="textbutton" onClick={openPendingAgenda}>
+                        <button className="nb-link" onClick={openPendingAgenda}>
                           Ver todas
                         </button>
                       )}
                     </div>
-                    {summary.pending.data.length
-                      ? summary.pending.data.slice(0, 4).map((appointment) => (
-                          <div className="express-pending" key={appointment.id}>
-                            <div className="grow">
+                    {summary.pending.data.length ? (
+                      <ul className="nb-people">
+                        {summary.pending.data.slice(0, 4).map((appointment) => (
+                          <li key={appointment.id}>
+                            <Avatar name={appointment.contactName} />
+                            <div className="nb-grow">
                               <strong>{appointment.contactName}</strong>
                               <small>
-                                {api.dateText(api.localDate(new Date(appointment.startsAt)))} ·{' '}
+                                {shortDate(dayOf(appointment.startsAt), today)} ·{' '}
                                 {api.localTime(appointment.startsAt)}
                               </small>
-                              {patientMatch(appointment)}
                             </div>
                             {appointment.contactEmailConfirmed ? (
                               <button
-                                className="btn secondary"
+                                className="nb-btn ghost small"
                                 onClick={() => openModal({ kind: 'confirm', appointment })}
                               >
                                 Confirmar
                               </button>
                             ) : (
-                              <Badge tone="neutral">Correo sin confirmar</Badge>
+                              <span className="nb-chip s-waiting">Correo sin confirmar</span>
                             )}
-                          </div>
-                        ))
-                      : empty('No hay solicitudes pendientes.')}
-                  </section>
-                  <section className="card">
-                    <div className="section-head">
-                      <h3>Pacientes</h3>
-                      <button className="textbutton" onClick={() => navigate('Pacientes')}>
-                        <Search size={16} />
-                        Buscar
-                      </button>
-                    </div>
-                    {summary.patients.data.length
-                      ? summary.patients.data.slice(0, 3).map((value) => (
-                          <button
-                            className="recent-patient"
-                            key={value.id}
-                            onClick={() => void openPatient(value.id)}
-                          >
-                            <div className="grow">
-                              <strong>{api.fullName(value)}</strong>
-                              <small>
-                                {value.documentNumber ? 'DNI ' + value.documentNumber : 'Sin DNI'}{' '}
-                                · {value.phone}
-                              </small>
-                            </div>
-                            <ArrowUpRight size={16} />
-                          </button>
-                        ))
-                      : empty('Registrá la primera ficha para comenzar el seguimiento.')}
-                  </section>
-                </div>
-              </div>
-            </>
-          )}
-          {screen === 'Pacientes' && (
-            <section className="card">
-              <div className="toolbar">
-                <label className="searchbox">
-                  <Search size={18} />
-                  <input
-                    aria-label="Buscar pacientes"
-                    placeholder="Buscar por nombre, apellido o DNI"
-                    value={search}
-                    onChange={(event) => {
-                      setSearch(event.target.value);
-                      setPatientPage(1);
-                    }}
-                  />
-                </label>
-                <Badge tone="neutral">{patients.meta.total} pacientes</Badge>
-              </div>
-              {!loading && !loadError && (
-                <>
-                  <div className="table-wrap">
-                    <table className="patients-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Paciente</th>
-                          <th scope="col">Documento</th>
-                          <th scope="col">Contacto</th>
-                          <th scope="col">Ficha</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {patients.data.map((value) => (
-                          <tr
-                            key={value.id}
-                            className="patient-row"
-                            onClick={(event) => {
-                              // Toda la fila abre la ficha; los botones internos tienen su propio manejo.
-                              if (!(event.target as HTMLElement).closest('button, a'))
-                                void openPatient(value.id);
-                            }}
-                          >
-                            <td data-label="Paciente">
-                              <button
-                                type="button"
-                                className="patient-name"
-                                onClick={() => void openPatient(value.id)}
-                              >
-                                {api.fullName(value)}
-                              </button>
-                            </td>
-                            <td data-label="Documento">
-                              {value.documentNumber ? 'DNI ' + value.documentNumber : 'Sin DNI'}
-                            </td>
-                            <td data-label="Contacto">
-                              {value.phone}
-                              <small>{value.email}</small>
-                            </td>
-                            <td data-label="Ficha" className="patient-open">
-                              <button
-                                className="textbutton"
-                                onClick={() => void openPatient(value.id)}
-                              >
-                                Abrir ficha <ArrowUpRight size={16} />
-                              </button>
-                            </td>
-                          </tr>
+                          </li>
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {!patients.data.length &&
-                    empty(
-                      search
-                        ? 'No encontramos pacientes con esa búsqueda.'
-                        : 'Todavía no hay pacientes registrados.',
+                      </ul>
+                    ) : (
+                      <Empty icon={<Check size={20} />} title="Todo al día">
+                        No hay solicitudes esperando tu confirmación.
+                      </Empty>
                     )}
-                  <Pagination meta={patients.meta} onChange={setPatientPage} />
-                </>
+                  </section>
+                  <WeekTile
+                    week={summary.week}
+                    patients={summary.patients.meta.total}
+                    today={today}
+                    onOpenDay={(date) => openDay(date)}
+                    onPatients={() => navigate('Pacientes')}
+                  />
+                </div>
+              )
+            )}
+          </>
+        )}
+
+        {screen === 'Agenda' && (
+          <>
+            <div className="nb-pagehead">
+              <div>
+                <h1>Agenda</h1>
+                <p>
+                  {agendaView === 'dia'
+                    ? longDate(day) + (day === today ? ' · hoy' : '')
+                    : `Del ${api.dateText(from)} al ${api.dateText(to)}`}
+                </p>
+              </div>
+              <div className="nb-seg" role="group" aria-label="Vista de la agenda">
+                <button aria-pressed={agendaView === 'dia'} onClick={() => setAgendaView('dia')}>
+                  <CalendarDays size={16} aria-hidden="true" />
+                  Día
+                </button>
+                <button
+                  aria-pressed={agendaView === 'lista'}
+                  onClick={() => {
+                    setAgendaView('lista');
+                    setAppointmentPage(1);
+                  }}
+                >
+                  <List size={16} aria-hidden="true" />
+                  Lista
+                </button>
+              </div>
+            </div>
+            <div className="nb-toolbar">
+              {agendaView === 'dia' ? (
+                <div className="nb-daynav">
+                  <button
+                    className="nb-icon"
+                    aria-label="Día anterior"
+                    onClick={() => {
+                      setDay(api.addDays(day, -1));
+                      setAgendaSelected('');
+                    }}
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <button
+                    className="nb-btn ghost small"
+                    disabled={day === today}
+                    onClick={() => {
+                      setDay(today);
+                      setAgendaSelected('');
+                    }}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    className="nb-icon"
+                    aria-label="Día siguiente"
+                    onClick={() => {
+                      setDay(api.addDays(day, 1));
+                      setAgendaSelected('');
+                    }}
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                  <label className="nb-inline-field">
+                    <span className="sr-only">Ir a una fecha</span>
+                    <input
+                      type="date"
+                      value={day}
+                      onChange={(event) => {
+                        if (event.target.value) setDay(event.target.value);
+                        setAgendaSelected('');
+                      }}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="nb-daynav">
+                  <label className="nb-inline-field">
+                    Desde
+                    <input
+                      type="date"
+                      value={from}
+                      onChange={(event) => {
+                        const start = event.target.value;
+                        setFrom(start);
+                        if (to < start || to > api.addDays(start, 30))
+                          setTo(api.addDays(start, 6));
+                        setAppointmentPage(1);
+                      }}
+                      required
+                    />
+                  </label>
+                  <label className="nb-inline-field">
+                    Hasta
+                    <input
+                      type="date"
+                      value={to}
+                      min={from}
+                      max={api.addDays(from, 30)}
+                      onChange={(event) => {
+                        setTo(event.target.value);
+                        setAppointmentPage(1);
+                      }}
+                      required
+                    />
+                  </label>
+                </div>
               )}
-            </section>
-          )}
-          {screen === 'Agenda' && (
-            <section className="card">
-              <div className="toolbar express-agenda-filters">
-                <label>
-                  Desde
-                  <input
-                    type="date"
-                    value={from}
-                    onChange={(event) => {
-                      const start = event.target.value;
-                      setFrom(start);
-                      if (to < start || to > api.addDays(start, 30)) setTo(api.addDays(start, 6));
-                      setAppointmentPage(1);
-                    }}
-                    required
-                  />
-                </label>
-                <label>
-                  Hasta
-                  <input
-                    type="date"
-                    value={to}
-                    min={from}
-                    max={api.addDays(from, 30)}
-                    onChange={(event) => {
-                      setTo(event.target.value);
-                      setAppointmentPage(1);
-                    }}
-                    required
-                  />
-                </label>
-                <label>
-                  Estado
-                  <select
-                    value={status}
-                    onChange={(event) => {
-                      setStatus(event.target.value);
+              <div className="nb-filters" role="group" aria-label="Filtrar por estado">
+                {[['', 'Todos'], ...Object.entries(statusLabels)].map(([value, label]) => (
+                  <button
+                    key={value || 'all'}
+                    aria-pressed={status === value}
+                    className={value ? 'f-' + value : undefined}
+                    onClick={() => {
+                      setStatus(value);
                       setAppointmentPage(1);
                     }}
                   >
-                    <option value="">Todos</option>
-                    {Object.entries(statusLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    {label}
+                  </button>
+                ))}
               </div>
-              {!loading && !loadError && (
-                <>
-                  {appointmentList(appointments.data)}
-                  <Pagination meta={appointments.meta} onChange={setAppointmentPage} />
-                </>
-              )}
-            </section>
-          )}
-          {screen === 'Ficha' && patient && (
-            <>
-              <button className="back-link" onClick={() => navigate('Pacientes')}>
-                <ArrowLeft size={16} />
-                Volver a pacientes
+            </div>
+            {errorTile}
+            {agendaView === 'dia' ? (
+              <div className="nb-agenda">
+                <section className="nb-tile nb-grid-tile" aria-label={'Turnos del ' + longDate(day)}>
+                  {loading ? (
+                    <div className="nb-skel nb-skel-grid" aria-hidden="true" />
+                  ) : appointments.data.length ? (
+                    <HourGrid
+                      list={appointments.data}
+                      minute={day === today ? minute : null}
+                      selectedId={agendaSelected}
+                      onSelect={setAgendaSelected}
+                    />
+                  ) : (
+                    <Empty icon={<CalendarDays size={22} />} title="Día sin turnos">
+                      {status ? 'No hay turnos con ese estado.' : 'No hay turnos cargados este día.'}
+                      <button
+                        className="nb-btn ghost small"
+                        onClick={() => openModal({ kind: 'appointment' })}
+                      >
+                        <Plus size={16} aria-hidden="true" />
+                        Nuevo turno
+                      </button>
+                    </Empty>
+                  )}
+                </section>
+                <aside className="nb-tile nb-detail" aria-label="Detalle del turno">
+                  {(() => {
+                    const selected = appointments.data.find((item) => item.id === agendaSelected);
+                    if (!selected)
+                      return (
+                        <Empty icon={<CalendarCheck size={22} />} title="Elegí un turno">
+                          Tocá un turno de la grilla para ver los datos y las acciones.
+                        </Empty>
+                      );
+                    return (
+                      <AppointmentDetail
+                        appointment={selected}
+                        chip={<StatusChip appointment={selected} />}
+                        match={patientMatch(selected)}
+                        actions={appointmentActions(selected)}
+                        onClose={() => setAgendaSelected('')}
+                      />
+                    );
+                  })()}
+                </aside>
+              </div>
+            ) : (
+              <section className="nb-tile" aria-label="Lista de turnos">
+                {loading ? (
+                  <div className="nb-skel nb-skel-list" aria-hidden="true" />
+                ) : appointments.data.length ? (
+                  <>
+                    {Object.entries(
+                      appointments.data
+                        .slice()
+                        .sort(byStart)
+                        .reduce<Record<string, api.Appointment[]>>((groups, item) => {
+                          (groups[dayOf(item.startsAt)] ??= []).push(item);
+                          return groups;
+                        }, {}),
+                    ).map(([date, items]) => (
+                      <div className="nb-daygroup" key={date}>
+                        <h2>
+                          <button className="nb-link plain" onClick={() => openDay(date)}>
+                            {longDate(date)}
+                          </button>
+                          <small>
+                            {items.length} {items.length === 1 ? 'turno' : 'turnos'}
+                          </small>
+                        </h2>
+                        <ul className="nb-rows">
+                          {items.map((appointment) => (
+                            <li key={appointment.id} className={'nb-row is-' + appointment.status}>
+                              <span className="nb-time">{api.localTime(appointment.startsAt)}</span>
+                              <Avatar name={appointment.contactName} />
+                              <div className="nb-grow">
+                                <strong>{appointment.contactName}</strong>
+                                <small>{contactLine(appointment)}</small>
+                                {patientMatch(appointment)}
+                              </div>
+                              <StatusChip appointment={appointment} />
+                              {appointmentActions(appointment)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                    <Pagination meta={appointments.meta} onChange={setAppointmentPage} />
+                  </>
+                ) : (
+                  <Empty icon={<CalendarDays size={22} />} title="Sin turnos en el período">
+                    Probá con otro rango de fechas o con otro estado.
+                  </Empty>
+                )}
+              </section>
+            )}
+          </>
+        )}
+
+        {screen === 'Pacientes' && (
+          <>
+            <div className="nb-pagehead">
+              <div>
+                <h1>Pacientes</h1>
+                <p>
+                  {patients.meta.total} {patients.meta.total === 1 ? 'ficha' : 'fichas'}
+                  {search && ` para “${search}”`}
+                </p>
+              </div>
+              <button className="nb-btn primary" onClick={() => openModal({ kind: 'patient' })}>
+                <UserPlus size={17} aria-hidden="true" />
+                Nuevo paciente
               </button>
-              <section className="patient-banner express-patient-header">
-                <dl className="express-patient-facts">
+            </div>
+            <div className="nb-toolbar">
+              <label className="nb-search big">
+                <Search size={18} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Buscar pacientes"
+                  placeholder="Buscar por nombre, apellido o DNI…"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPatientPage(1);
+                  }}
+                />
+              </label>
+            </div>
+            {errorTile}
+            {loading ? (
+              <div className="nb-cards" aria-hidden="true">
+                {[0, 1, 2, 3, 4, 5].map((key) => (
+                  <div key={key} className="nb-tile nb-skel nb-skel-card" />
+                ))}
+              </div>
+            ) : patients.data.length ? (
+              <>
+                <ul className="nb-cards">
+                  {patients.data.map((value) => (
+                    <li key={value.id}>
+                      <button className="nb-tile nb-pcard" onClick={() => void openPatient(value.id)}>
+                        <Avatar name={api.fullName(value)} large />
+                        <span className="nb-grow">
+                          <strong>{api.fullName(value)}</strong>
+                          <small>
+                            {value.documentNumber ? 'DNI ' + value.documentNumber : 'Sin DNI'}
+                          </small>
+                        </span>
+                        <span className="nb-pcard-meta">
+                          <span>
+                            <Phone size={14} aria-hidden="true" />
+                            {value.phone}
+                          </span>
+                          {value.email && (
+                            <span>
+                              <Mail size={14} aria-hidden="true" />
+                              {value.email}
+                            </span>
+                          )}
+                        </span>
+                        {value.allergies && (
+                          <span className="nb-allergy small">
+                            <AlertTriangle size={13} aria-hidden="true" />
+                            {value.allergies}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <Pagination meta={patients.meta} onChange={setPatientPage} />
+              </>
+            ) : (
+              !loadError && (
+                <div className="nb-tile">
+                  <Empty icon={<Users size={22} />} title={search ? 'Sin resultados' : 'Tu primera ficha'}>
+                    {search
+                      ? 'No encontramos pacientes con esa búsqueda.'
+                      : 'Registrá a tu primer paciente para empezar el seguimiento.'}
+                    <button
+                      className="nb-btn ghost small"
+                      onClick={() => openModal({ kind: 'patient' })}
+                    >
+                      <UserPlus size={16} aria-hidden="true" />
+                      Nuevo paciente
+                    </button>
+                  </Empty>
+                </div>
+              )
+            )}
+          </>
+        )}
+
+        {screen === 'Ficha' && (
+          <>
+            <button className="nb-back" onClick={() => navigate('Pacientes')}>
+              <ArrowLeft size={16} aria-hidden="true" />
+              Pacientes
+            </button>
+            {errorTile}
+            {!patient ? (
+              !loadError && (
+                <div className="nb-bento" aria-hidden="true">
+                  <div className="nb-tile nb-skel nb-span3" />
+                  <div className="nb-tile nb-skel nb-span2" />
+                  <div className="nb-tile nb-skel" />
+                </div>
+              )
+            ) : (
+              <PatientRecord
+                patient={patient}
+                history={history}
+                loading={loading}
+                today={today}
+                openVisits={openVisits}
+                onToggleVisit={toggleVisit}
+                onHistoryPage={setHistoryPage}
+                onEdit={() => openModal({ kind: 'patient', patient })}
+                onAppointment={() => openModal({ kind: 'appointment', patient })}
+                onConsultation={() => openModal({ kind: 'consultation' })}
+              />
+            )}
+          </>
+        )}
+
+        {screen === 'Configuración' && (
+          <>
+            <div className="nb-pagehead">
+              <div>
+                <h1>Configuración</h1>
+                <p>Tu cuenta y la página donde tus pacientes piden turno.</p>
+              </div>
+            </div>
+            <div className="nb-bento settings">
+              <section className="nb-tile nb-profile" aria-labelledby="set-profile">
+                <Avatar name={session.user.displayName} large />
+                <div>
+                  <h2 id="set-profile">{session.user.displayName}</h2>
+                  <p>Nutricionista · NutriBalance</p>
+                </div>
+              </section>
+              <section className="nb-tile" aria-labelledby="set-account">
+                <h2 id="set-account">Cuenta</h2>
+                <dl className="nb-facts">
                   <div>
-                    <dt>DNI</dt>
-                    <dd>{patient.documentNumber || 'Sin registrar'}</dd>
-                  </div>
-                  <div>
-                    <dt>Edad</dt>
-                    <dd>
-                      {patient.birthDate
-                        ? ageFrom(patient.birthDate, today) + ' años'
-                        : 'Sin registrar'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Teléfono</dt>
-                    <dd>{patient.phone}</dd>
-                  </div>
-                  <div>
-                    <dt>Correo</dt>
-                    <dd>{patient.email || 'Sin registrar'}</dd>
+                    <dt>Correo de acceso</dt>
+                    <dd>{session.user.email}</dd>
                   </div>
                 </dl>
                 <button
-                  className="btn secondary"
-                  onClick={() => openModal({ kind: 'patient', patient })}
+                  className="nb-btn ghost"
+                  disabled={saving}
+                  onClick={() => void signOut()}
                 >
-                  Editar paciente
+                  <LogOut size={17} aria-hidden="true" />
+                  Cerrar sesión
                 </button>
               </section>
-              <div className="express-record">
-                <section className="card express-clinical">
-                  <h3>Datos clínicos</h3>
-                  <ClinicalText title="Antecedentes" text={patient.background} />
-                  <ClinicalText title="Alergias" text={patient.allergies} />
-                  <ClinicalText title="Medicación" text={patient.medication} />
-                </section>
-                <section className="card express-history">
-                  <div className="section-head">
-                    <div>
-                      <h3>Historial de consultas</h3>
-                      <p>La más reciente primero.</p>
-                    </div>
-                    <Badge tone="neutral">{history.meta.total} consultas</Badge>
+              <section className="nb-tile nb-span2" aria-labelledby="set-public">
+                <h2 id="set-public">Turnos en línea</h2>
+                <p>
+                  Compartí este enlace con tus pacientes. Las solicitudes llegan a “Por confirmar”.
+                </p>
+                <div className="nb-linkbox">
+                  <code>/solicitar-turno</code>
+                  <div className="nb-actions-row">
+                    <button className="nb-btn primary small" onClick={() => void copyBookingLink()}>
+                      <Copy size={16} aria-hidden="true" />
+                      Copiar enlace
+                    </button>
+                    <a className="nb-btn ghost small" href="/solicitar-turno" target="_blank" rel="noopener noreferrer">
+                      Abrir <ArrowUpRight size={15} aria-hidden="true" />
+                    </a>
+                    <Link className="nb-link" href="/">
+                      Ver página pública
+                    </Link>
                   </div>
-                  {!loading && !loadError && (
-                    <>
-                      {history.data.length ? (
-                        <div className="table-wrap">
-                          <table className="express-history-table">
-                            <thead>
-                              <tr>
-                                <th scope="col">Fecha</th>
-                                <th scope="col">Motivo</th>
-                                <th scope="col">Peso</th>
-                                <th scope="col">Talla</th>
-                                <th scope="col">Cintura</th>
-                                <th scope="col">
-                                  <span className="sr-only">Detalle</span>
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {history.data.map((visit) => {
-                                const open = openVisits.includes(visit.id);
-                                const measure = (value: number | null, unit: string) =>
-                                  value === null ? '—' : `${value} ${unit}`;
-                                return (
-                                  <Fragment key={visit.id}>
-                                    <tr className={open ? 'express-visit-row is-open' : 'express-visit-row'}>
-                                      <td className="express-visit-date">
-                                        {api.dateText(visit.date)}
-                                      </td>
-                                      <td className="express-visit-reason">{visit.reason}</td>
-                                      <td>{measure(visit.weightKg, 'kg')}</td>
-                                      <td>{measure(visit.heightCm, 'cm')}</td>
-                                      <td>{measure(visit.waistCm, 'cm')}</td>
-                                      <td className="express-visit-toggle">
-                                        <button
-                                          type="button"
-                                          className="textbutton"
-                                          aria-expanded={open}
-                                          aria-controls={`visit-${visit.id}`}
-                                          onClick={() => toggleVisit(visit.id)}
-                                        >
-                                          {open ? 'Ocultar' : 'Ver detalle'}
-                                          <ChevronDown size={16} className="express-chevron" />
-                                        </button>
-                                      </td>
-                                    </tr>
-                                    {open && (
-                                      <tr className="express-visit-detail" id={`visit-${visit.id}`}>
-                                        <td colSpan={6}>
-                                          <div className="express-visit-detail-grid">
-                                            <ClinicalText
-                                              title="Observaciones"
-                                              text={visit.observations}
-                                            />
-                                            <ClinicalText title="Objetivos" text={visit.objective} />
-                                            <ClinicalText
-                                              title="Indicaciones"
-                                              text={visit.instructions}
-                                            />
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    )}
-                                  </Fragment>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        empty('La primera consulta va a aparecer acá cuando la registres.')
-                      )}
-                      <Pagination meta={history.meta} onChange={setHistoryPage} />
-                    </>
-                  )}
-                </section>
-              </div>
-            </>
-          )}
-          {screen === 'Configuración' && (
-            <section className="card settings-card">
-              <span className="workspace-logo big">MP</span>
-              <h2>NutriBalance</h2>
-              <p>Mauricio Pelozo · Nutricionista</p>
-              <div className="express-account">
-                <small>Cuenta profesional</small>
-                <strong>{session.user.email}</strong>
-              </div>
-              <a className="btn secondary" href="/">
-                Ver página pública <ArrowUpRight size={17} />
-              </a>
-            </section>
-          )}
-          <footer className="footer">
-            <span>NutriBalance · Mauricio Pelozo</span>
-            <span>Solo datos ficticios.</span>
-          </footer>
-        </main>
-      </div>
+                </div>
+              </section>
+            </div>
+          </>
+        )}
+        <footer className="nb-foot">
+          <span translate="no">NutriBalance</span> · Solo datos ficticios.
+        </footer>
+      </main>
+
+      <nav className="nb-tabbar" aria-label="Secciones del consultorio en el celular">
+        {NAV.map(({ screen: target, label, icon: Icon }) => (
+          <button
+            key={target}
+            aria-current={activeNav === target ? 'page' : undefined}
+            onClick={() => navigate(target)}
+          >
+            <Icon size={20} aria-hidden="true" />
+            {label === 'Configuración' ? 'Ajustes' : label}
+          </button>
+        ))}
+      </nav>
+
       {modal && (
         <Dialog
           title={
@@ -1079,84 +1222,26 @@ export default function ExpressDashboard() {
           {modal.kind === 'patient' && (
             <form onSubmit={savePatient}>
               {!modal.patient && modal.appointment && (
-                <p className="notice">
+                <p className="nb-notice">
                   Completamos la ficha con los datos de la solicitud. Revisalos antes de guardar.
                 </p>
               )}
               <fieldset disabled={saving}>
-                <div className="form-grid">
-                  <Field
-                    label="Nombre *"
-                    name="firstName"
-                    value={patientBase?.firstName}
-                    maxLength={80}
-                    required
-                    error={formError}
-                  />
-                  <Field
-                    label="Apellido *"
-                    name="lastName"
-                    value={patientBase?.lastName}
-                    maxLength={80}
-                    required
-                    error={formError}
-                  />
-                  <Field
-                    label="Teléfono *"
-                    name="phone"
-                    type="tel"
-                    value={patientBase?.phone}
-                    minLength={6}
-                    maxLength={30}
-                    required
-                    error={formError}
-                  />
-                  <Field
-                    label="DNI"
-                    name="documentNumber"
-                    value={patientBase?.documentNumber}
-                    pattern="[0-9]{7,9}"
-                    maxLength={9}
-                    error={formError}
-                  />
-                  <Field
-                    label="Fecha de nacimiento"
-                    name="birthDate"
-                    type="date"
-                    max={today}
-                    value={patientBase?.birthDate}
-                    error={formError}
-                  />
-                  <Field
-                    label="Correo"
-                    name="email"
-                    type="email"
-                    maxLength={254}
-                    value={patientBase?.email}
-                    error={formError}
-                  />
+                <legend>Datos personales</legend>
+                <div className="nb-form-grid">
+                  <Field label="Nombre *" name="firstName" value={patientBase?.firstName} maxLength={80} required error={formError} autoComplete="off" />
+                  <Field label="Apellido *" name="lastName" value={patientBase?.lastName} maxLength={80} required error={formError} autoComplete="off" />
+                  <Field label="Teléfono *" name="phone" type="tel" value={patientBase?.phone} minLength={6} maxLength={30} required error={formError} autoComplete="off" />
+                  <Field label="DNI" name="documentNumber" value={patientBase?.documentNumber} pattern="[0-9]{7,9}" maxLength={9} inputMode="numeric" error={formError} hint="Solo números, de 7 a 9 dígitos." />
+                  <Field label="Fecha de nacimiento" name="birthDate" type="date" max={today} value={patientBase?.birthDate} error={formError} />
+                  <Field label="Correo" name="email" type="email" maxLength={254} value={patientBase?.email} error={formError} autoComplete="off" spellCheck={false} />
                 </div>
-                <TextField
-                  label="Antecedentes"
-                  name="background"
-                  value={patientBase?.background}
-                  maxLength={4000}
-                  error={formError}
-                />
-                <TextField
-                  label="Alergias"
-                  name="allergies"
-                  value={patientBase?.allergies}
-                  maxLength={2000}
-                  error={formError}
-                />
-                <TextField
-                  label="Medicación"
-                  name="medication"
-                  value={patientBase?.medication}
-                  maxLength={2000}
-                  error={formError}
-                />
+              </fieldset>
+              <fieldset disabled={saving}>
+                <legend>Historia clínica</legend>
+                <TextField label="Antecedentes" name="background" value={patientBase?.background} maxLength={4000} error={formError} />
+                <TextField label="Alergias" name="allergies" value={patientBase?.allergies} maxLength={2000} error={formError} />
+                <TextField label="Medicación" name="medication" value={patientBase?.medication} maxLength={2000} error={formError} />
               </fieldset>
               <FormError error={formError} />
               <FormActions busy={saving} label="Guardar ficha" onCancel={() => setModal(null)} />
@@ -1164,81 +1249,49 @@ export default function ExpressDashboard() {
           )}
           {modal.kind === 'consultation' && patient && (
             <form onSubmit={saveConsultation}>
-              <p className="express-dialog-subject">
-                <strong>{api.fullName(patient)}</strong>
-                {patient.documentNumber && <span> · DNI {patient.documentNumber}</span>}
-              </p>
+              <div className="nb-subject">
+                <Avatar name={api.fullName(patient)} />
+                <div>
+                  <strong>{api.fullName(patient)}</strong>
+                  <small>
+                    {patient.documentNumber ? 'DNI ' + patient.documentNumber : 'Sin DNI'}
+                    {modal.appointment &&
+                      ` · Turno del ${api.dateText(dayOf(modal.appointment.startsAt))} a las ${api.localTime(modal.appointment.startsAt)}`}
+                  </small>
+                </div>
+              </div>
               {modal.appointment && (
-                <p>
-                  Turno del {api.dateText(api.localDate(new Date(modal.appointment.startsAt)))} a
-                  las {api.localTime(modal.appointment.startsAt)}. Al guardar, queda marcado como
-                  atendido.
+                <p className="nb-notice">Al guardar, el turno queda marcado como atendido.</p>
+              )}
+              {patient.allergies && (
+                <p className="nb-allergy">
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  Alergias: {patient.allergies}
                 </p>
               )}
               <fieldset disabled={saving}>
-                <div className="form-grid">
+                <legend>Mediciones</legend>
+                <div className="nb-form-grid four">
                   <Field
-                    label="Fecha de consulta *"
+                    label="Fecha *"
                     name="date"
                     type="date"
-                    value={
-                      modal.appointment
-                        ? api.localDate(new Date(modal.appointment.startsAt))
-                        : today
-                    }
+                    value={modal.appointment ? dayOf(modal.appointment.startsAt) : today}
                     max={today}
                     required
                     error={formError}
                   />
-                  <Field
-                    label="Peso (kg)"
-                    name="weightKg"
-                    type="number"
-                    min="0.01"
-                    max="500"
-                    step="0.01"
-                    error={formError}
-                  />
-                  <Field
-                    label="Talla (cm)"
-                    name="heightCm"
-                    type="number"
-                    min="0.01"
-                    max="250"
-                    step="0.01"
-                    error={formError}
-                  />
-                  <Field
-                    label="Cintura (cm)"
-                    name="waistCm"
-                    type="number"
-                    min="0.01"
-                    max="300"
-                    step="0.01"
-                    error={formError}
-                  />
+                  <Field label="Peso (kg)" name="weightKg" type="number" min="0.01" max="500" step="0.01" inputMode="decimal" error={formError} />
+                  <Field label="Talla (cm)" name="heightCm" type="number" min="0.01" max="250" step="0.01" inputMode="decimal" error={formError} />
+                  <Field label="Cintura (cm)" name="waistCm" type="number" min="0.01" max="300" step="0.01" inputMode="decimal" error={formError} />
                 </div>
-                <TextField
-                  label="Motivo de consulta *"
-                  name="reason"
-                  maxLength={500}
-                  required
-                  error={formError}
-                />
-                <TextField
-                  label="Observaciones"
-                  name="observations"
-                  maxLength={4000}
-                  error={formError}
-                />
-                <TextField label="Objetivos" name="objective" maxLength={1000} error={formError} />
-                <TextField
-                  label="Indicaciones *"
-                  name="instructions"
-                  maxLength={4000}
-                  required
-                  error={formError}
-                />
+              </fieldset>
+              <fieldset disabled={saving}>
+                <legend>Consulta</legend>
+                <TextField label="Motivo de consulta *" name="reason" maxLength={500} required error={formError} rows={2} />
+                <TextField label="Observaciones" name="observations" maxLength={4000} error={formError} />
+                <TextField label="Objetivos" name="objective" maxLength={1000} error={formError} rows={2} />
+                <TextField label="Indicaciones *" name="instructions" maxLength={4000} required error={formError} />
               </fieldset>
               <FormError error={formError} />
               <FormActions busy={saving} label="Guardar consulta" onCancel={() => setModal(null)} />
@@ -1269,11 +1322,7 @@ export default function ExpressDashboard() {
                 void save(async () => {
                   await api.createAppointment(selected.id, startsAt);
                   // Se muestra el día del turno nuevo para que la profesional lo vea en la agenda.
-                  setFrom(date);
-                  setTo(api.addDays(date, 6));
-                  setStatus('');
-                  setAppointmentPage(1);
-                  navigate('Agenda');
+                  openDay(date);
                 }, 'Turno creado y confirmado')
               }
               onCancel={() => setModal(null)}
@@ -1281,22 +1330,32 @@ export default function ExpressDashboard() {
           )}
           {modal.kind === 'cancel' && (
             <>
+              <div className="nb-subject">
+                <Avatar name={modal.appointment.contactName} />
+                <div>
+                  <strong>{modal.appointment.contactName}</strong>
+                  <small>
+                    {longDate(dayOf(modal.appointment.startsAt))} ·{' '}
+                    {api.localTime(modal.appointment.startsAt)}
+                  </small>
+                </div>
+              </div>
               <p>
-                Vas a cancelar el turno de <strong>{modal.appointment.contactName}</strong> del{' '}
-                {api.dateText(api.localDate(new Date(modal.appointment.startsAt)))} a las{' '}
-                {api.localTime(modal.appointment.startsAt)}.
-              </p>
-              <p>
-                El horario vuelve a quedar disponible. Para reprogramar, solicitá un nuevo turno
+                El horario vuelve a quedar disponible. Para reprogramar, cargá un turno nuevo
                 después de cancelar.
               </p>
               <FormError error={formError} />
-              <div className="modal-footer">
-                <button className="btn secondary" disabled={saving} onClick={() => setModal(null)}>
+              <div className="nb-dialog-actions">
+                <button
+                  className="nb-btn ghost"
+                  data-autofocus
+                  disabled={saving}
+                  onClick={() => setModal(null)}
+                >
                   Conservar turno
                 </button>
                 <button
-                  className="btn"
+                  className="nb-btn danger"
                   disabled={saving}
                   onClick={() =>
                     void save(async () => {
@@ -1304,7 +1363,7 @@ export default function ExpressDashboard() {
                     }, 'Turno cancelado')
                   }
                 >
-                  {saving ? 'Cancelando…' : 'Confirmar cancelación'}
+                  {saving ? 'Cancelando…' : 'Cancelar turno'}
                 </button>
               </div>
             </>
@@ -1312,8 +1371,8 @@ export default function ExpressDashboard() {
         </Dialog>
       )}
       {toast && (
-        <div className="toast" role="status">
-          <Check size={18} />
+        <div className="nb-toast" role="status">
+          <Check size={18} aria-hidden="true" />
           {toast}
         </div>
       )}
@@ -1321,13 +1380,613 @@ export default function ExpressDashboard() {
   );
 }
 
-function apiEmptyPatients() {
-  return emptyPage<api.Patient>();
+function StatusChip({ appointment }: { appointment: api.Appointment }) {
+  return awaitingEmail(appointment) ? (
+    <span className="nb-chip s-waiting">Correo sin confirmar</span>
+  ) : (
+    <span className={'nb-chip s-' + appointment.status}>{statusLabels[appointment.status]}</span>
+  );
 }
+function Avatar({ name, large }: { name: string; large?: boolean }) {
+  return (
+    <span className={'nb-avatar t-' + tint(name) + (large ? ' large' : '')} aria-hidden="true">
+      {initials(name)}
+    </span>
+  );
+}
+function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <div className="nb-empty">
+      <span className="nb-empty-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <strong>{title}</strong>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/** Bloque protagonista de "Hoy": la próxima consulta, o la que se eligió en la línea del día. */
+function FocusTile({
+  appointment,
+  isNext,
+  details,
+  today,
+  minute,
+  chip,
+  match,
+  actions,
+  upcoming,
+  onOpenUpcoming,
+  onNew,
+}: {
+  upcoming: api.Appointment | null;
+  onOpenUpcoming: (appointment: api.Appointment) => void;
+  appointment: api.Appointment | null;
+  isNext: boolean;
+  details: FocusInfo | null;
+  today: string;
+  minute: number;
+  chip: ReactNode;
+  match: ReactNode;
+  actions: ReactNode;
+  onNew: () => void;
+}) {
+  if (!appointment)
+    return (
+      <section className="nb-tile nb-hero is-empty" aria-labelledby="hero-title">
+        <span className="nb-hero-k">Hoy</span>
+        <h2 id="hero-title">No quedan turnos por hoy</h2>
+        {upcoming ? (
+          <div className="nb-hero-next">
+            <span>Lo que sigue</span>
+            <strong>{upcoming.contactName}</strong>
+            <small>
+              {shortDate(dayOf(upcoming.startsAt), today)} · {api.localTime(upcoming.startsAt)}
+            </small>
+          </div>
+        ) : (
+          <p>No hay turnos en los próximos 7 días.</p>
+        )}
+        <div className="nb-hero-actions nb-actions-row">
+          {upcoming && (
+            <button className="nb-btn light" onClick={() => onOpenUpcoming(upcoming)}>
+              Ver en la agenda
+            </button>
+          )}
+          <button className="nb-btn glass" onClick={onNew}>
+            <Plus size={17} aria-hidden="true" />
+            Nuevo turno
+          </button>
+        </div>
+      </section>
+    );
+  const start = minutesOf(appointment.startsAt),
+    wait = start - minute;
+  const lead = isNext
+    ? wait > 0
+      ? wait < 60
+        ? `Próxima · en ${wait} min`
+        : `Próxima · ${api.localTime(appointment.startsAt)}`
+      : 'En curso'
+    : 'Turno elegido';
+  const visits = details?.visits ?? [];
+  const weights = visits.filter((visit) => visit.weightKg !== null);
+  const last = weights[0]?.weightKg ?? null,
+    previous = weights[1]?.weightKg ?? null,
+    delta = last !== null && previous !== null ? last - previous : null;
+  const person = details?.patient;
+  return (
+    <section className="nb-tile nb-hero" aria-labelledby="hero-title" aria-live="polite">
+      <div className="nb-hero-top">
+        <span className="nb-hero-k">{lead}</span>
+        {chip}
+      </div>
+      <h2 id="hero-title">{appointment.contactName}</h2>
+      <p className="nb-hero-meta">
+        {api.localTime(appointment.startsAt)} a {api.localTime(appointment.endsAt)}
+        {person?.birthDate && ` · ${ageFrom(person.birthDate, today)} años`}
+        {(person?.documentNumber || appointment.contactDocumentNumber) &&
+          ` · DNI ${person?.documentNumber ?? appointment.contactDocumentNumber}`}
+      </p>
+      {match}
+      {appointment.patientId ? (
+        <div className="nb-hero-stats">
+          <div>
+            <b>{last !== null ? kg(last) : '—'}</b>
+            <span>{last !== null ? 'Último peso' : 'Sin pesos registrados'}</span>
+          </div>
+          <div>
+            <b>
+              {delta === null ? visits.length : (delta > 0 ? '+' : delta < 0 ? '−' : '') + kg(Math.abs(delta))}
+            </b>
+            <span>{delta === null ? (visits.length === 1 ? 'consulta' : 'consultas') : 'Desde el control anterior'}</span>
+          </div>
+        </div>
+      ) : (
+        <p className="nb-hero-note">Todavía no tiene ficha. Al confirmar el turno podés crearla.</p>
+      )}
+      {person?.allergies && (
+        <p className="nb-hero-allergy">
+          <AlertTriangle size={16} aria-hidden="true" />
+          Alergias: {person.allergies}
+        </p>
+      )}
+      {awaitingEmail(appointment) && (
+        <p className="nb-hero-note">Esperando que la persona confirme su correo.</p>
+      )}
+      <div className="nb-hero-actions">{actions}</div>
+    </section>
+  );
+}
+
+/** Línea de tiempo horizontal del día (escritorio) y lista compacta (celular). */
+function DayStrip({
+  list,
+  minute,
+  selectedId,
+  onSelect,
+}: {
+  list: api.Appointment[];
+  minute: number;
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  if (!list.length)
+    return (
+      <Empty icon={<CalendarDays size={20} />} title="Día libre">
+        No hay turnos cargados para hoy.
+      </Empty>
+    );
+  const { items, lanes, firstHour, lastHour } = layoutLanes(list);
+  const span = (lastHour - firstHour) * 60;
+  const pos = (value: number) => ((value - firstHour * 60) / span) * 100;
+  const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, index) => firstHour + index);
+  return (
+    <>
+      <div className="nb-strip" style={{ height: lanes * 58 + 18 }}>
+        {hours.map((hour) => (
+          <span key={hour} className="nb-strip-line" style={{ left: pos(hour * 60) + '%' }} />
+        ))}
+        {minute >= firstHour * 60 && minute <= lastHour * 60 && (
+          <span className="nb-now-v" style={{ left: pos(minute) + '%' }} aria-hidden="true" />
+        )}
+        {items.map(({ appointment, start, end, lane }) => (
+          <button
+            key={appointment.id}
+            className={
+              'nb-ev s-' + (awaitingEmail(appointment) ? 'waiting' : appointment.status) +
+              (selectedId === appointment.id ? ' is-selected' : '')
+            }
+            style={{
+              left: pos(start) + '%',
+              width: `max(${pos(end) - pos(start)}%, 64px)`,
+              top: 9 + lane * 58,
+            }}
+            aria-pressed={selectedId === appointment.id}
+            aria-label={`${api.localTime(appointment.startsAt)}, ${appointment.contactName}, ${statusLabels[appointment.status]}`}
+            onClick={() => onSelect(appointment.id)}
+          >
+            <strong>{appointment.contactName.split(' ')[0]}</strong>
+            <span>{api.localTime(appointment.startsAt)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="nb-strip-hours" aria-hidden="true">
+        {hours
+          .filter((hour) => hour % 2 === 0)
+          .map((hour) => (
+            <span key={hour} style={{ left: pos(hour * 60) + '%' }}>
+              {String(hour).padStart(2, '0')}
+            </span>
+          ))}
+      </div>
+      <ul className="nb-daylist">
+        {items.map(({ appointment }) => (
+          <li key={appointment.id}>
+            <button
+              className={'nb-row is-' + appointment.status}
+              aria-pressed={selectedId === appointment.id}
+              onClick={() => onSelect(appointment.id)}
+            >
+              <span className="nb-time">{api.localTime(appointment.startsAt)}</span>
+              <span className="nb-grow">
+                <strong>{appointment.contactName}</strong>
+              </span>
+              <span className={'nb-chip s-' + (awaitingEmail(appointment) ? 'waiting' : appointment.status)}>
+                {awaitingEmail(appointment) ? 'Correo sin confirmar' : statusLabels[appointment.status]}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function WeekTile({
+  week,
+  patients,
+  today,
+  onOpenDay,
+  onPatients,
+}: {
+  week: api.Page<api.Appointment>;
+  patients: number;
+  today: string;
+  onOpenDay: (date: string) => void;
+  onPatients: () => void;
+}) {
+  const days = Array.from({ length: 7 }, (_, index) => api.addDays(today, index));
+  const counts = days.map(
+    (date) =>
+      week.data.filter((item) => dayOf(item.startsAt) === date && item.status !== 'cancelled')
+        .length,
+  );
+  const max = Math.max(1, ...counts);
+  return (
+    <section className="nb-tile" aria-labelledby="tile-week">
+      <div className="nb-tile-head">
+        <h2 id="tile-week">Próximos 7 días</h2>
+        <button className="nb-link" onClick={onPatients}>
+          {patients} {patients === 1 ? 'paciente' : 'pacientes'}
+        </button>
+      </div>
+      <p className="nb-week-total">
+        <b>{week.meta.total}</b> {week.meta.total === 1 ? 'turno' : 'turnos'}
+      </p>
+      <ol className="nb-bars">
+        {days.map((date, index) => (
+          <li key={date}>
+            <button
+              onClick={() => onOpenDay(date)}
+              aria-label={`${longDate(date)}: ${counts[index]} ${counts[index] === 1 ? 'turno' : 'turnos'}`}
+              className={date === today ? 'is-today' : undefined}
+            >
+              <span className="nb-bar" style={{ height: `${Math.max(8, (counts[index] / max) * 100)}%` }} />
+              <small>{weekday(date)}</small>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+const HOUR = 64;
+/** Grilla horaria vertical del día, estilo calendario. */
+function HourGrid({
+  list,
+  minute,
+  selectedId,
+  onSelect,
+}: {
+  list: api.Appointment[];
+  minute: number | null;
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  const { items, lanes, firstHour, lastHour } = layoutLanes(list);
+  const hours = Array.from({ length: lastHour - firstHour }, (_, index) => firstHour + index);
+  const top = (value: number) => ((value - firstHour * 60) / 60) * HOUR;
+  return (
+    <div className="nb-hours" style={{ height: hours.length * HOUR }}>
+      {hours.map((hour) => (
+        <div key={hour} className="nb-hour" style={{ top: top(hour * 60) }}>
+          <span>{String(hour).padStart(2, '0')}:00</span>
+        </div>
+      ))}
+      {minute !== null && minute >= firstHour * 60 && minute <= lastHour * 60 && (
+        <span className="nb-now-h" style={{ top: top(minute) }} aria-hidden="true" />
+      )}
+      <div className="nb-hours-events">
+        {items.map(({ appointment, start, end, lane }) => (
+          <button
+            key={appointment.id}
+            className={
+              'nb-gev s-' + (awaitingEmail(appointment) ? 'waiting' : appointment.status) +
+              (selectedId === appointment.id ? ' is-selected' : '') +
+              (end - start < 40 ? ' is-short' : '')
+            }
+            style={{
+              top: top(start) + 1,
+              height: Math.max(26, top(end) - top(start) - 3),
+              left: `calc(${(lane / lanes) * 100}% + 2px)`,
+              width: `calc(${100 / lanes}% - 6px)`,
+            }}
+            aria-pressed={selectedId === appointment.id}
+            onClick={() => onSelect(appointment.id)}
+          >
+            <strong>{appointment.contactName}</strong>
+            <span>
+              {api.localTime(appointment.startsAt)} ·{' '}
+              {awaitingEmail(appointment) ? 'Correo sin confirmar' : statusLabels[appointment.status]}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AppointmentDetail({
+  appointment,
+  chip,
+  match,
+  actions,
+  onClose,
+}: {
+  appointment: api.Appointment;
+  chip: ReactNode;
+  match: ReactNode;
+  actions: ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div className="nb-detail-body">
+      <div className="nb-detail-head">
+        <Avatar name={appointment.contactName} large />
+        <button className="nb-icon" aria-label="Cerrar detalle" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      <h2>{appointment.contactName}</h2>
+      <p className="nb-detail-time">
+        {longDate(dayOf(appointment.startsAt))}
+        <br />
+        {api.localTime(appointment.startsAt)} a {api.localTime(appointment.endsAt)}
+      </p>
+      <div className="nb-actions-row">
+        {chip}
+        {match}
+      </div>
+      <dl className="nb-facts">
+        {appointment.contactDocumentNumber && (
+          <div>
+            <dt>DNI</dt>
+            <dd>{appointment.contactDocumentNumber}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Teléfono</dt>
+          <dd>
+            <a className="nb-link plain" href={'tel:' + appointment.contactPhone.replace(/\s/g, '')}>
+              {appointment.contactPhone}
+            </a>
+          </dd>
+        </div>
+        {appointment.contactEmail && (
+          <div>
+            <dt>Correo</dt>
+            <dd>{appointment.contactEmail}</dd>
+          </div>
+        )}
+      </dl>
+      {awaitingEmail(appointment) && (
+        <p className="nb-notice">Esperando que la persona confirme su correo para poder confirmar.</p>
+      )}
+      {actions}
+    </div>
+  );
+}
+
+function WeightChart({ visits }: { visits: api.Consultation[] }) {
+  const points = visits
+    .filter((visit) => visit.weightKg !== null)
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((visit) => ({ date: visit.date, value: visit.weightKg as number }));
+  if (points.length < 2)
+    return (
+      <p className="nb-chart-empty">
+        {points.length
+          ? `Un solo peso registrado (${kg(points[0].value)}). La curva aparece desde el segundo control.`
+          : 'Todavía no hay pesos registrados.'}
+      </p>
+    );
+  const values = points.map((point) => point.value);
+  const min = Math.min(...values) - 0.5,
+    max = Math.max(...values) + 0.5;
+  const W = 560,
+    H = 150,
+    x = (index: number) => 8 + (index / (points.length - 1)) * (W - 16),
+    y = (value: number) => 10 + (1 - (value - min) / (max - min)) * (H - 20);
+  const line = points.map((point, index) => `${x(index).toFixed(1)},${y(point.value).toFixed(1)}`).join(' ');
+  const summary = `Peso de ${kg(values[0])} el ${api.dateText(points[0].date)} a ${kg(values[values.length - 1])} el ${api.dateText(points[points.length - 1].date)}.`;
+  return (
+    <figure className="nb-chart">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary} preserveAspectRatio="none">
+        <polygon points={`${x(0)},${H} ${line} ${x(points.length - 1)},${H}`} className="nb-chart-area" />
+        <polyline points={line} className="nb-chart-line" />
+        {points.map((point, index) => (
+          <g key={point.date + index}>
+            <path d={`M${x(index).toFixed(1)} ${y(point.value).toFixed(1)}h0`} className="nb-chart-dot" />
+            <path d={`M${x(index).toFixed(1)} ${y(point.value).toFixed(1)}h0`} className="nb-chart-dot-in" />
+          </g>
+        ))}
+      </svg>
+      <figcaption className="nb-chart-axis">
+        <span>{api.dateText(points[0].date)}</span>
+        <span>{api.dateText(points[points.length - 1].date)}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function PatientRecord({
+  patient,
+  history,
+  loading,
+  today,
+  openVisits,
+  onToggleVisit,
+  onHistoryPage,
+  onEdit,
+  onAppointment,
+  onConsultation,
+}: {
+  patient: api.Patient;
+  history: api.Page<api.Consultation>;
+  loading: boolean;
+  today: string;
+  openVisits: string[];
+  onToggleVisit: (id: string) => void;
+  onHistoryPage: (page: number) => void;
+  onEdit: () => void;
+  onAppointment: () => void;
+  onConsultation: () => void;
+}) {
+  const latest = history.data.find((visit) => visit.weightKg !== null || visit.heightCm !== null || visit.waistCm !== null);
+  const weight = history.data.find((visit) => visit.weightKg !== null)?.weightKg ?? null,
+    height = history.data.find((visit) => visit.heightCm !== null)?.heightCm ?? null,
+    waist = history.data.find((visit) => visit.waistCm !== null)?.waistCm ?? null;
+  const bmi = weight !== null && height ? weight / (height / 100) ** 2 : null;
+  const measure = (value: number | null, unit: string) =>
+    value === null ? '—' : new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(value) + ' ' + unit;
+  return (
+    <div className="nb-bento record">
+      <section className="nb-tile nb-span3 nb-person" aria-labelledby="person-name">
+        <Avatar name={api.fullName(patient)} large />
+        <div className="nb-grow">
+          <h1 id="person-name">{api.fullName(patient)}</h1>
+          <p>
+            {[
+              patient.birthDate && ageFrom(patient.birthDate, today) + ' años',
+              patient.documentNumber ? 'DNI ' + patient.documentNumber : 'Sin DNI',
+              patient.phone,
+              patient.email,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+        <div className="nb-actions-row">
+          <button className="nb-btn ghost" onClick={onEdit}>
+            <Pencil size={16} aria-hidden="true" />
+            Editar
+          </button>
+          <button className="nb-btn ghost" onClick={onAppointment}>
+            <CalendarDays size={16} aria-hidden="true" />
+            Nuevo turno
+          </button>
+          <button className="nb-btn primary" onClick={onConsultation}>
+            <Plus size={16} aria-hidden="true" />
+            Registrar consulta
+          </button>
+        </div>
+      </section>
+      <section className="nb-tile nb-span2" aria-labelledby="tile-evolution">
+        <div className="nb-tile-head">
+          <h2 id="tile-evolution">Evolución del peso</h2>
+          {latest && <small>Último control: {api.dateText(latest.date)}</small>}
+        </div>
+        <dl className="nb-metrics">
+          <div>
+            <dt>Peso</dt>
+            <dd>{measure(weight, 'kg')}</dd>
+          </div>
+          <div>
+            <dt>Talla</dt>
+            <dd>{measure(height, 'cm')}</dd>
+          </div>
+          <div>
+            <dt>Cintura</dt>
+            <dd>{measure(waist, 'cm')}</dd>
+          </div>
+          <div>
+            <dt>IMC</dt>
+            <dd>{bmi === null ? '—' : new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(bmi)}</dd>
+          </div>
+        </dl>
+        <WeightChart visits={history.data} />
+      </section>
+      <section className="nb-tile" aria-labelledby="tile-clinical">
+        <h2 id="tile-clinical">Datos clínicos</h2>
+        {patient.allergies ? (
+          <p className="nb-allergy">
+            <AlertTriangle size={15} aria-hidden="true" />
+            Alergias: {patient.allergies}
+          </p>
+        ) : (
+          <p className="nb-muted">Sin alergias registradas.</p>
+        )}
+        <ClinicalText title="Antecedentes" text={patient.background} />
+        <ClinicalText title="Medicación" text={patient.medication} />
+      </section>
+      <section className="nb-tile nb-span3" aria-labelledby="tile-history">
+        <div className="nb-tile-head">
+          <h2 id="tile-history">
+            Historial de consultas <span className="nb-count">{history.meta.total}</span>
+          </h2>
+          <small>La más reciente primero</small>
+        </div>
+        {loading ? (
+          <div className="nb-skel nb-skel-list" aria-hidden="true" />
+        ) : history.data.length ? (
+          <>
+            <ol className="nb-visits">
+              {history.data.map((visit) => {
+                const open = openVisits.includes(visit.id);
+                const [year, , date] = visit.date.split('-');
+                return (
+                  <li key={visit.id} className={open ? 'is-open' : undefined}>
+                    <span className="nb-visit-date" aria-hidden="true">
+                      <b>{Number(date)}</b>
+                      <small>
+                        {new Intl.DateTimeFormat('es-AR', { month: 'short' })
+                          .format(new Date(visit.date + 'T12:00:00'))
+                          .replace('.', '')}{' '}
+                        {year.slice(2)}
+                      </small>
+                    </span>
+                    <div className="nb-grow">
+                      <h3>
+                        <span className="sr-only">{api.dateText(visit.date)}: </span>
+                        {visit.reason}
+                      </h3>
+                      <div className="nb-visit-measures">
+                        {visit.weightKg !== null && <span>{measure(visit.weightKg, 'kg')}</span>}
+                        {visit.heightCm !== null && <span>{measure(visit.heightCm, 'cm')}</span>}
+                        {visit.waistCm !== null && <span>Cintura {measure(visit.waistCm, 'cm')}</span>}
+                      </div>
+                      {open && (
+                        <div className="nb-visit-detail" id={`visit-${visit.id}`}>
+                          <ClinicalText title="Observaciones" text={visit.observations} />
+                          <ClinicalText title="Objetivos" text={visit.objective} />
+                          <ClinicalText title="Indicaciones" text={visit.instructions} />
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="nb-link"
+                      aria-expanded={open}
+                      aria-controls={`visit-${visit.id}`}
+                      onClick={() => onToggleVisit(visit.id)}
+                    >
+                      {open ? 'Ocultar' : 'Ver detalle'}
+                      <ChevronDown size={15} className="nb-chevron" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <Pagination meta={history.meta} onChange={onHistoryPage} />
+          </>
+        ) : (
+          <Empty icon={<CalendarCheck size={22} />} title="Sin consultas todavía">
+            La primera consulta va a aparecer acá cuando la registres.
+          </Empty>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function ClinicalText({ title, text }: { title: string; text?: string | null }) {
   return (
-    <div className="express-clinical-text">
-      <h4>{title}</h4>
+    <div className="nb-clinical">
+      <h3>{title}</h3>
       <p>{text || 'Sin registrar.'}</p>
     </div>
   );
@@ -1340,14 +1999,14 @@ function Pagination({
   onChange: (page: number) => void;
 }) {
   return meta.totalPages > 1 ? (
-    <nav className="express-pagination" aria-label="Páginas del listado">
+    <nav className="nb-pagination" aria-label="Páginas del listado">
       <button
         type="button"
-        className="btn secondary"
+        className="nb-btn ghost small"
         disabled={meta.page <= 1}
         onClick={() => onChange(meta.page - 1)}
       >
-        <ChevronLeft size={16} />
+        <ChevronLeft size={16} aria-hidden="true" />
         Anterior
       </button>
       <span>
@@ -1355,12 +2014,12 @@ function Pagination({
       </span>
       <button
         type="button"
-        className="btn secondary"
+        className="nb-btn ghost small"
         disabled={meta.page >= meta.totalPages}
         onClick={() => onChange(meta.page + 1)}
       >
         Siguiente
-        <ChevronRight size={16} />
+        <ChevronRight size={16} aria-hidden="true" />
       </button>
     </nav>
   ) : null;
@@ -1386,6 +2045,7 @@ function Dialog({
     // recargar la lista, el panel mueve el foco al contenido principal (ver onClosed).
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
       dialog?.close();
       if (opener?.isConnected && opener !== document.body) opener.focus();
@@ -1396,7 +2056,7 @@ function Dialog({
   return (
     <dialog
       ref={ref}
-      className="modal express-dialog"
+      className="nb-dialog"
       aria-labelledby={id}
       aria-busy={busy}
       onCancel={(event) => {
@@ -1404,21 +2064,13 @@ function Dialog({
         if (!busy) onClose();
       }}
     >
-      <div className="section-head">
-        <div>
-          <small className="eyebrow">NUTRIBALANCE</small>
-          <h2 id={id}>{title}</h2>
-        </div>
-        <button
-          className="iconbtn"
-          disabled={busy}
-          aria-label="Cerrar formulario"
-          onClick={onClose}
-        >
-          <X />
+      <div className="nb-dialog-head">
+        <h1 id={id}>{title}</h1>
+        <button className="nb-icon" disabled={busy} aria-label="Cerrar" onClick={onClose}>
+          <X size={18} />
         </button>
       </div>
-      {children}
+      <div className="nb-dialog-body">{children}</div>
     </dialog>
   );
 }
@@ -1427,29 +2079,39 @@ function Field({
   name,
   value,
   error,
+  hint,
   ...props
-}: { label: string; name: string; value?: string | number | null; error?: unknown } & Omit<
-  React.InputHTMLAttributes<HTMLInputElement>,
-  'value' | 'name'
->) {
+}: {
+  label: string;
+  name: string;
+  value?: string | number | null;
+  error?: unknown;
+  hint?: string;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'name'>) {
   const fieldError =
     error instanceof api.ExpressApiError
       ? error.details.find((item) => item.field === name)?.message
       : undefined;
+  const described = [fieldError && name + '-error', hint && name + '-hint'].filter(Boolean).join(' ');
   return (
-    <label>
-      {label}
+    <label className="nb-field">
+      <span>{label}</span>
       <input
         {...props}
         name={name}
         defaultValue={value ?? ''}
         aria-invalid={!!fieldError}
-        aria-describedby={fieldError ? name + '-error' : undefined}
+        aria-describedby={described || undefined}
       />
+      {hint && (
+        <small className="nb-hint" id={name + '-hint'}>
+          {hint}
+        </small>
+      )}
       {fieldError && (
-        <span className="field-error" id={name + '-error'}>
+        <small className="nb-field-error" id={name + '-error'}>
           {fieldError}
-        </span>
+        </small>
       )}
     </label>
   );
@@ -1469,9 +2131,10 @@ function TextField({
       ? error.details.find((item) => item.field === name)?.message
       : undefined;
   return (
-    <label>
-      {label}
+    <label className="nb-field">
+      <span>{label}</span>
       <textarea
+        rows={3}
         {...props}
         name={name}
         defaultValue={value ?? ''}
@@ -1479,9 +2142,9 @@ function TextField({
         aria-describedby={fieldError ? name + '-error' : undefined}
       />
       {fieldError && (
-        <span className="field-error" id={name + '-error'}>
+        <small className="nb-field-error" id={name + '-error'}>
           {fieldError}
-        </span>
+        </small>
       )}
     </label>
   );
@@ -1492,16 +2155,19 @@ function FormError({ error }: { error: unknown }) {
     if (error) ref.current?.focus();
   }, [error]);
   return error ? (
-    <div ref={ref} tabIndex={-1} className="form-error" role="alert">
-      {message(error)}
-      {error instanceof api.ExpressApiError && error.status === 401 && (
-        <p>
-          <a href="/ingresar" target="_blank" rel="noopener noreferrer">
-            Volver a ingresar en otra pestaña
-          </a>
-          . Tu formulario sigue abierto acá.
-        </p>
-      )}
+    <div ref={ref} tabIndex={-1} className="nb-alert" role="alert">
+      <AlertTriangle size={18} aria-hidden="true" />
+      <div>
+        <p>{message(error)}</p>
+        {error instanceof api.ExpressApiError && error.status === 401 && (
+          <p>
+            <a className="nb-link" href="/ingresar" target="_blank" rel="noopener noreferrer">
+              Volver a ingresar en otra pestaña
+            </a>
+            . Tu formulario sigue abierto acá.
+          </p>
+        )}
+      </div>
     </div>
   ) : null;
 }
@@ -1515,12 +2181,12 @@ function FormActions({
   onCancel: () => void;
 }) {
   return (
-    <div className="modal-footer">
-      <button className="btn secondary" disabled={busy} type="button" onClick={onCancel}>
+    <div className="nb-dialog-actions">
+      <button className="nb-btn ghost" disabled={busy} type="button" onClick={onCancel}>
         Cancelar
       </button>
-      <button className="btn" disabled={busy} type="submit">
-        <Check size={17} />
+      <button className="nb-btn primary" disabled={busy} type="submit">
+        <Check size={17} aria-hidden="true" />
         {busy ? 'Guardando…' : label}
       </button>
     </div>
@@ -1593,23 +2259,31 @@ function ConfirmAppointment({
         if (selected) onConfirm(selected.id);
       }}
     >
-      <p>
-        Solicitud de <strong>{appointment.contactName}</strong> · {contactLine(appointment)}
-      </p>
+      <div className="nb-subject">
+        <Avatar name={appointment.contactName} />
+        <div>
+          <strong>{appointment.contactName}</strong>
+          <small>
+            {longDate(dayOf(appointment.startsAt))} · {api.localTime(appointment.startsAt)}
+          </small>
+          <small>{contactLine(appointment)}</small>
+        </div>
+      </div>
       {recognized ? (
-        <p className="notice">
+        <p className="nb-notice">
           Reconocimos a esta persona: coincide con la ficha de{' '}
           <strong>{api.fullName(recognized)}</strong>. Si es correcto, confirmá el turno.
         </p>
       ) : (
         <p>Elegí la ficha que corresponde a esta persona para confirmar el turno.</p>
       )}
-      <label>
-        Buscar ficha
+      <label className="nb-field">
+        <span>Buscar ficha</span>
         <input
+          type="search"
           value={search}
           disabled={busy}
-          placeholder="Nombre, apellido o DNI"
+          placeholder="Nombre, apellido o DNI…"
           onChange={(event) => {
             setSearch(event.target.value);
             setPage(1);
@@ -1617,51 +2291,48 @@ function ConfirmAppointment({
         />
       </label>
       {loading ? (
-        <p role="status">Buscando pacientes…</p>
+        <p role="status" className="nb-muted">
+          Buscando pacientes…
+        </p>
       ) : loadError ? (
         <p role="alert">{loadError}</p>
       ) : (
         <>
-          <div className="express-patient-picker">
-            {result.data.map((patient) => (
+          <div className="nb-picker">
+            {result.data.map((option) => (
               <button
                 type="button"
-                key={patient.id}
+                key={option.id}
                 disabled={busy}
-                className={
-                  selected?.id === patient.id ? 'express-choice selected' : 'express-choice'
-                }
-                aria-pressed={selected?.id === patient.id}
-                onClick={() => setSelected(patient)}
+                className="nb-choice"
+                aria-pressed={selected?.id === option.id}
+                onClick={() => setSelected(option)}
               >
-                <span>
-                  <strong>{api.fullName(patient)}</strong>
+                <Avatar name={api.fullName(option)} />
+                <span className="nb-grow">
+                  <strong>{api.fullName(option)}</strong>
                   <small>
-                    {patient.documentNumber || 'Sin DNI'} · {patient.phone}
+                    {option.documentNumber ? 'DNI ' + option.documentNumber : 'Sin DNI'} ·{' '}
+                    {option.phone}
                   </small>
                 </span>
-                {selected?.id === patient.id && <Check size={18} />}
+                {selected?.id === option.id && <Check size={18} aria-hidden="true" />}
               </button>
             ))}
           </div>
-          {!result.data.length && <p>No hay fichas para esta búsqueda.</p>}
+          {!result.data.length && <p className="nb-muted">No hay fichas para esta búsqueda.</p>}
           <Pagination meta={result.meta} onChange={setPage} />
         </>
       )}
-      {selected && (
-        <p className="notice">
-          Ficha elegida: <strong>{api.fullName(selected)}</strong>
-        </p>
-      )}
-      <button type="button" className="textbutton" disabled={busy} onClick={onNewPatient}>
-        Crear una ficha nueva <Plus size={16} />
+      <button type="button" className="nb-link" disabled={busy} onClick={onNewPatient}>
+        <Plus size={16} aria-hidden="true" /> Crear una ficha nueva
       </button>
       <FormError error={error} />
-      <div className="modal-footer">
-        <button className="btn secondary" disabled={busy} type="button" onClick={onCancel}>
+      <div className="nb-dialog-actions">
+        <button className="nb-btn ghost" disabled={busy} type="button" onClick={onCancel}>
           Volver
         </button>
-        <button className="btn" disabled={busy || !selected} type="submit">
+        <button className="nb-btn primary" disabled={busy || !selected} type="submit">
           {busy ? 'Confirmando…' : 'Confirmar turno'}
         </button>
       </div>
