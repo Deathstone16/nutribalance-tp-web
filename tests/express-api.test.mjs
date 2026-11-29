@@ -447,8 +447,18 @@ test('resending the confirmation posts the request id (and the corrected email) 
         { status: 429, headers: { 'Retry-After': '42' } },
       );
     if (path.endsWith('/resend-confirmation'))
-      return Response.json({ sentTo: 'ana@example.test', emailChanged: false, confirmationExpiresAt: '2026-11-22T21:00:00Z' });
-    return Response.json({ emailConfirmed: true, alreadyConfirmed: false, startsAt: '2026-11-23T12:00:00Z', endsAt: '2026-11-23T12:30:00Z', status: 'pending' });
+      return Response.json({
+        sentTo: 'ana@example.test',
+        emailChanged: false,
+        confirmationExpiresAt: '2026-11-22T21:00:00Z',
+      });
+    return Response.json({
+      emailConfirmed: true,
+      alreadyConfirmed: false,
+      startsAt: '2026-11-23T12:00:00Z',
+      endsAt: '2026-11-23T12:30:00Z',
+      status: 'pending',
+    });
   });
   const sent = await api.resendConfirmation(id);
   assert.equal(sent.sentTo, 'ana@example.test');
@@ -482,5 +492,98 @@ test('the professional creates a confirmed appointment for an existing patient',
   assert.equal(created.status, 'confirmed');
   const post = calls.find((call) => call.path.endsWith('/appointments') && call.method === 'POST');
   assert.equal(post.headers['X-CSRF-Token'], 'rotated-token');
-  assert.deepEqual(JSON.parse(post.body), { patientId: 'patient-id', startsAt: '2026-11-24T13:00:00Z' });
+  assert.deepEqual(JSON.parse(post.body), {
+    patientId: 'patient-id',
+    startsAt: '2026-11-24T13:00:00Z',
+  });
+});
+
+test('the gateway forwards the declared clinical and measurement methods with the backend session', async (t) => {
+  const { forwardExpress } = await moduleAt('../lib/server/express-gateway.ts');
+  const patient = '11111111-1111-4111-8111-111111111111';
+  const record = '22222222-2222-4222-8222-222222222222';
+  const routes = [
+    ['GET', 'clinical-history'],
+    ['PATCH', 'clinical-history'],
+    ['GET', 'family-history'],
+    ['POST', 'family-history'],
+    ['PATCH', 'family-history/' + record],
+    ['GET', 'measurements'],
+    ['POST', 'measurements'],
+    ['PATCH', 'measurements/' + record],
+    ['GET', 'measurement-trends?from=2026-01-01&to=2026-01-31'],
+  ];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({});
+  });
+  const origin = 'https://nutri.test';
+  const base = '/api/v1/patients/' + patient + '/';
+  const headers = {
+    Origin: origin,
+    Cookie: 'nutri.sid=backend-session',
+    'Content-Type': 'application/json',
+    'X-CSRF-Token': 'csrf-test',
+  };
+  for (const [method, route] of routes) {
+    const body = method === 'GET' ? undefined : '{}';
+    const response = await forwardExpress(
+      new Request(origin + base + route, { method, body, headers }),
+    );
+    assert.equal(response.status, 200);
+    const forwarded = calls.at(-1);
+    assert.equal(new URL(forwarded.url).pathname + new URL(forwarded.url).search, base + route);
+    assert.equal(forwarded.method, method);
+    assert.equal(forwarded.headers.get('Cookie'), 'nutri.sid=backend-session');
+    assert.equal(forwarded.headers.get('X-CSRF-Token'), 'csrf-test');
+  }
+  assert.equal(
+    (await forwardExpress(new Request(origin + base + 'measurements/' + record))).status,
+    405,
+  );
+  assert.equal(
+    (await forwardExpress(new Request(origin + base + 'family-history/invalid'))).status,
+    404,
+  );
+  assert.equal(calls.length, routes.length);
+});
+
+test('the gateway forwards the clinical export attachment and explicitly allows administrative mutations', async (t) => {
+  const { forwardExpress } = await moduleAt('../lib/server/express-gateway.ts');
+  const origin = 'https://nutri.test';
+  const id = '22222222-2222-4222-8222-222222222222';
+  const filename = `attachment; filename=clinical-history-${id}.json`;
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, ...options });
+    return new Response(options.method === 'HEAD' ? null : '{}', {
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Disposition': filename,
+      },
+    });
+  });
+  const ficha = `${origin}/api/v1/patients/${id}/clinical-history/export`;
+  for (const method of ['GET', 'HEAD']) {
+    const downloaded = await forwardExpress(new Request(ficha, { method }));
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.headers.get('Content-Disposition'), filename);
+    if (method === 'HEAD') assert.equal(await downloaded.text(), '');
+  }
+  const administrative = await forwardExpress(
+    new Request(origin + '/api/v1/admin/clinics', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' },
+      body: '{}',
+    }),
+  );
+  assert.equal(administrative.status, 200);
+  assert.equal(administrative.headers.get('Content-Disposition'), null);
+  assert.equal(calls[2].headers.get('X-CSRF-Token'), 'token');
+  assert.equal((await forwardExpress(new Request(origin + '/api/v1/admin/unknown'))).status, 404);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ['GET', 'HEAD', 'POST'],
+  );
 });

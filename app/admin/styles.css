@@ -1,0 +1,161 @@
+.admin-page {
+  max-width: 1200px;
+  margin: auto;
+  padding: 32px 24px 80px;
+  color: var(--ink, #243b32);
+}
+.admin-page h1 {
+  font-size: 2.4rem;
+}
+.admin-page h2 {
+  font-size: 1.5rem;
+  margin-bottom: 20px;
+}
+.admin-page h3 {
+  font-size: 1.15rem;
+  margin: 20px 0 12px;
+}
+.admin-page header,
+.admin-toolbar,
+.admin-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.admin-page section {
+  background: var(--paper, #fff);
+  border: 1px solid #dce4de;
+  border-radius: 16px;
+  padding: 24px;
+  margin: 24px 0;
+}
+.admin-page form {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin: 16px 0;
+}
+.admin-page label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 180px;
+  font-size: 0.9rem;
+}
+.admin-page input,
+.admin-page select {
+  padding: 10px 12px;
+  border: 1px solid #8b9c91;
+  border-radius: 6px;
+  background: white;
+  color: #243b32;
+  min-width: 0;
+  font: inherit;
+}
+.admin-page button {
+  padding: 10px 16px;
+  border: 1px solid #496e58;
+  border-radius: 6px;
+  background: #eef4ef;
+  color: #23432f;
+  font: inherit;
+  cursor: pointer;
+}
+.admin-page button[type='submit'] {
+  background: #284d38;
+  color: white;
+}
+.admin-page button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.admin-page :focus-visible {
+  outline: 3px solid #99742a;
+  outline-offset: 3px;
+}
+.admin-page table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.admin-page th,
+.admin-page td {
+  padding: 12px 8px;
+  text-align: left;
+  border-bottom: 1px solid #dce4de;
+  vertical-align: top;
+}
+.admin-page td button {
+  margin: 0 4px 6px 0;
+}
+.admin-table {
+  overflow-x: auto;
+}
+.admin-page caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 12px 0;
+}
+.admin-message {
+  padding: 16px;
+  background: #edf5ee;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+.admin-message[role='alert'] {
+  background: #ffeded;
+  color: #8d2727;
+}
+.admin-login {
+  max-width: 560px;
+  margin: 60px auto;
+}
+.admin-login form {
+  display: block;
+}
+.admin-login label {
+  margin: 16px 0;
+}
+.admin-muted {
+  color: #56645b;
+  font-size: 0.9rem;
+}
+.admin-page fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.admin-page fieldset:disabled {
+  opacity: 0.7;
+}
+.admin-stack {
+  display: grid;
+  gap: 8px;
+}
+.admin-page details {
+  margin: 12px 0;
+}
+.admin-page summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .admin-page {
+    padding: 20px 12px;
+  }
+  .admin-page section {
+    padding: 16px;
+  }
+  .admin-page h1 {
+    font-size: 1.8rem;
+  }
+  .admin-page input,
+  .admin-page select {
+    width: 100%;
+  }
+}

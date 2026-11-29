@@ -4,11 +4,44 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 const routes: [RegExp, string[]][] = [
   [/^\/auth\/(csrf|me)$/, ['GET']],
   [/^\/auth\/(login|logout)$/, ['POST']],
+  [/^\/auth\/invitations\/accept$/, ['POST']],
   [/^\/availability$/, ['GET']],
   [/^\/appointment-requests(\/confirm-email|\/resend-confirmation)?$/, ['POST']],
   [/^\/patients$/, ['GET', 'POST']],
   [new RegExp('^/patients/' + UUID + '$'), ['GET', 'PATCH']],
   [new RegExp('^/patients/' + UUID + '/consultations$'), ['GET', 'POST']],
+  [new RegExp('^/patients/' + UUID + '/clinical-history$'), ['GET', 'PATCH']],
+  [new RegExp('^/patients/' + UUID + '/(family-history|measurements)$'), ['GET', 'POST']],
+  [new RegExp('^/patients/' + UUID + '/(family-history|measurements)/' + UUID + '$'), ['PATCH']],
+  [new RegExp('^/patients/' + UUID + '/measurement-trends$'), ['GET']],
+  [new RegExp('^/patients/' + UUID + '/measurement-interpretation$'), ['GET', 'PATCH']],
+  [new RegExp('^/patients/' + UUID + '/active-status$'), ['PATCH']],
+  [new RegExp('^/patients/' + UUID + '/clinical-history/export$'), ['GET', 'HEAD']],
+  [
+    new RegExp('^/patients/' + UUID + '/consultations/' + UUID + '/private-note$'),
+    ['GET', 'PATCH'],
+  ],
+  [new RegExp('^/patients/' + UUID + '/goals$'), ['GET', 'POST']],
+  [new RegExp('^/patients/' + UUID + '/goals/' + UUID + '$'), ['PATCH']],
+  [new RegExp('^/patients/' + UUID + '/gestations$'), ['GET', 'POST']],
+  [new RegExp('^/patients/' + UUID + '/gestations/' + UUID + '$'), ['GET', 'PATCH']],
+  [new RegExp('^/patients/' + UUID + '/gestations/' + UUID + '/curve$'), ['GET']],
+  [new RegExp('^/patients/' + UUID + '/gestations/' + UUID + '/measurements$'), ['POST']],
+  [new RegExp('^/patients/' + UUID + '/(?:coverages|billing/movements)$'), ['GET', 'POST']],
+  [new RegExp('^/patients/' + UUID + '/billing/balance$'), ['GET']],
+  [/^\/clinical-metrics\/measurement-activity$/, ['GET']],
+  [/^\/(?:clinic\/(?:settings|modules)|professional\/profile)$/, ['GET', 'PATCH']],
+  [/^\/billing\/(plans|access)$/, ['GET']],
+  [/^\/admin\/auth\/login$/, ['POST']],
+  [/^\/admin\/clinics$/, ['GET', 'POST']],
+  [/^\/admin\/(accounts|commercial-plans)$/, ['GET']],
+  [new RegExp('^/admin/clinics/' + UUID + '(?:/audit-events|/billing)?$'), ['GET']],
+  [new RegExp('^/admin/clinics/' + UUID + '/(invitations|licenses)$'), ['GET', 'POST']],
+  [new RegExp('^/admin/(clinics|accounts)/' + UUID + '/status$'), ['PATCH']],
+  [new RegExp('^/admin/invitations/' + UUID + '/(resend|revoke)$'), ['POST']],
+  [new RegExp('^/admin/commercial-plans/' + UUID + '/prices$'), ['GET', 'POST']],
+  [new RegExp('^/admin/prices/' + UUID + '/publish$'), ['POST']],
+  [new RegExp('^/admin/licenses/' + UUID + '$'), ['PATCH']],
   [/^\/appointments$/, ['GET', 'POST']],
   [new RegExp('^/appointments/' + UUID + '$'), ['GET', 'PATCH']],
 ];
@@ -26,6 +59,7 @@ export async function forwardExpress(request: Request) {
   if (!allowed) return error(404, 'NOT_FOUND', 'No se encontró el recurso.');
   if (!allowed[1].includes(request.method))
     return error(405, 'METHOD_NOT_ALLOWED', 'Esta acción no está disponible.');
+  const isRead = request.method === 'GET' || request.method === 'HEAD';
   const localApi = process.env.EXPRESS_LOCAL_API_ORIGIN;
   let browserOrigin = url.origin;
   if (localApi && process.env.PUBLIC_SITE_ORIGIN) {
@@ -40,7 +74,7 @@ export async function forwardExpress(request: Request) {
       return error(503, 'GATEWAY_MISCONFIGURED', 'El origen público requiere configuración.');
     }
   }
-  if (request.method !== 'GET' && request.headers.get('Origin') !== browserOrigin)
+  if (!isRead && request.headers.get('Origin') !== browserOrigin)
     return error(403, 'ORIGIN_INVALID', 'Volvé a abrir el formulario desde NutriBalance.');
   let apiOrigin = UPSTREAM;
   if (localApi) {
@@ -92,7 +126,7 @@ export async function forwardExpress(request: Request) {
   const csrf = request.headers.get('X-CSRF-Token');
   if (csrf) headers.set('X-CSRF-Token', csrf);
   let body: string | undefined;
-  if (request.method !== 'GET') {
+  if (!isRead) {
     if (Number(request.headers.get('Content-Length')) > 65536)
       return error(413, 'PAYLOAD_TOO_LARGE', 'El formulario supera el tamaño permitido.');
     body = await request.text();
@@ -134,6 +168,9 @@ export async function forwardExpress(request: Request) {
     if (upstream.status !== 204) output.set('Content-Type', 'application/json; charset=utf-8');
     const retry = upstream.headers.get('Retry-After');
     if (retry) output.set('Retry-After', retry);
+    const attachment = upstream.headers.get('Content-Disposition');
+    if (attachment && path.endsWith('/clinical-history/export'))
+      output.set('Content-Disposition', attachment);
     for (const value of upstream.headers.getSetCookie()) {
       if (!value.startsWith('nutri.sid=')) continue;
       // Scope the backend session to this site's API; never relay platform cookies upstream.
@@ -145,10 +182,13 @@ export async function forwardExpress(request: Request) {
           .replace(/;\s*SameSite=[^;]*/gi, '') + '; Path=/api/v1; SameSite=Lax',
       );
     }
-    return new Response(upstream.status === 204 ? null : upstream.body, {
-      status: upstream.status,
-      headers: output,
-    });
+    return new Response(
+      upstream.status === 204 || request.method === 'HEAD' ? null : upstream.body,
+      {
+        status: upstream.status,
+        headers: output,
+      },
+    );
   } catch {
     return error(502, 'UPSTREAM_UNAVAILABLE', 'No pudimos completar la acción. Volvé a intentar.');
   }
