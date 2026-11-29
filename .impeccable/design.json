@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T12:30:00-03:00",
+  "title": "Design System: NutriBalance",
+  "extensions": {
+    "colorMeta": {
+      "panel-blue": { "role": "primary", "displayName": "Calendar Blue", "canonical": "#1a5fd6", "tonalRamp": ["#0b2556", "#123f86", "#154fb4", "#1a5fd6", "#4f85e2", "#8db0ed", "#c4d6f6", "#e8f0fd"] },
+      "panel-ground": { "role": "neutral", "displayName": "Calendar Ground", "canonical": "#f1f3f6", "tonalRamp": ["#1b2330", "#3a4556", "#5a6577", "#9aa3b0", "#c9d0da", "#e1e5eb", "#edf0f4", "#f6f7f9"] },
+      "panel-now": { "role": "secondary", "displayName": "Now Red", "canonical": "#d93025", "tonalRamp": ["#5c120d", "#93201a", "#b3261e", "#d93025", "#e5655d", "#ef9a94", "#f7cdca", "#fdeceb"] },
+      "status-pending": { "role": "tertiary", "displayName": "Pending Amber", "canonical": "#e9a800", "tonalRamp": ["#3d2c00", "#654900", "#9a7000", "#e9a800", "#f0cb63", "#f6dd9b", "#fbecc6", "#fff5d9"] },
+      "status-attended": { "role": "tertiary", "displayName": "Attended Green", "canonical": "#1e8e3e", "tonalRamp": ["#0d3a1a", "#185b2c", "#1a7535", "#1e8e3e", "#5bb172", "#95cfa4", "#c6e6ce", "#e4f4e8"] },
+      "status-cancelled": { "role": "tertiary", "displayName": "Cancelled Grey", "canonical": "#9aa3b0", "tonalRamp": ["#2b3340", "#4a5363", "#6f7988", "#9aa3b0", "#b8bfc9", "#d6dae0", "#e8eaee", "#f2f3f5"] },
+      "forest": { "role": "primary", "displayName": "Forest", "canonical": "#173f35", "tonalRamp": ["#0c221c", "#173f35", "#225647", "#3b7262", "#6b9688", "#a3bdb4", "#d2e0db", "#eef4f1"] },
+      "ivory": { "role": "neutral", "displayName": "Ivory", "canonical": "#f6f3eb", "tonalRamp": ["#3d3a33", "#6b665b", "#9a9485", "#c7c1b1", "#e0dbcd", "#ece8dd", "#f6f3eb", "#fffefa"] },
+      "clay": { "role": "secondary", "displayName": "Clay", "canonical": "#955e44", "tonalRamp": ["#3a2419", "#5e3b2b", "#7a4c37", "#955e44", "#b5826b", "#cfaa98", "#e7d3c9", "#f6ece7"] }
+    },
+    "typographyMeta": {
+      "panel-title": { "displayName": "Panel title", "purpose": "Top-bar title of each workspace screen, including the long date on Hoy." },
+      "panel-appointment-name": { "displayName": "Appointment name", "purpose": "The selected patient in the day's side panel." },
+      "panel-heading": { "displayName": "Panel heading", "purpose": "Card headings in the workspace." },
+      "panel-body": { "displayName": "Panel body", "purpose": "Default workspace reading size." },
+      "panel-label": { "displayName": "Panel label", "purpose": "Buttons, nav items, field labels and filters." },
+      "panel-time": { "displayName": "Panel time", "purpose": "Appointment times and measurements; always tabular." },
+      "panel-caption": { "displayName": "Panel caption", "purpose": "Phones, secondary lines, hour gutter, legend and hints." },
+      "display": { "displayName": "Display", "purpose": "Public hero headline only." },
+      "headline": { "displayName": "Headline", "purpose": "Public section headlines." }
+    },
+    "shadows": [
+      { "name": "panel-rest", "value": "0 1px 2px rgb(27 35 48 / 6%), 0 1px 3px rgb(27 35 48 / 5%)", "purpose": "Every workspace card at rest." },
+      { "name": "panel-lift", "value": "0 2px 6px rgb(27 35 48 / 10%), 0 8px 24px rgb(27 35 48 / 10%)", "purpose": "Hovered or selected day blocks, access card, mobile drawer." },
+      { "name": "panel-create", "value": "0 1px 3px rgb(27 35 48 / 16%), 0 4px 10px rgb(27 35 48 / 8%)", "purpose": "The floating 'Nuevo paciente' button in the sidebar." },
+      { "name": "panel-dialog", "value": "0 12px 40px rgb(27 35 48 / 24%), 0 2px 8px rgb(27 35 48 / 12%)", "purpose": "Workspace dialogs, over a rgb(27 35 48 / 42%) backdrop." },
+      { "name": "public-modal", "value": "0 25px 100px #12352533", "purpose": "Retained compatibility shadow for public/legacy dialog layers." }
+    ],
+    "motion": [
+      { "name": "panel-ease", "value": "cubic-bezier(.2,.8,.2,1)", "purpose": "Workspace state transitions." },
+      { "name": "panel-quick", "value": "160ms", "purpose": "Hover and pressed states on buttons, rows and chips." },
+      { "name": "panel-dialog", "value": "200ms", "purpose": "Dialog fade and 8px rise via @starting-style; fade only under reduced motion." },
+      { "name": "panel-toast", "value": "220ms", "purpose": "Toast rise." },
+      { "name": "public-quick", "value": "180ms", "purpose": "Public shared state transition." },
+      { "name": "public-signature", "value": "800ms ease-out clip-path", "purpose": "Public signature panel entrance on desktop." }
+    ],
+    "breakpoints": [
+      { "name": "panel-wide", "value": "1180px" },
+      { "name": "panel-stack", "value": "960px" },
+      { "name": "panel-drawer", "value": "820px" },
+      { "name": "panel-narrow", "value": "560px" },
+      { "name": "public-lg", "value": "1100px" },
+      { "name": "public-md", "value": "800px" },
+      { "name": "public-sm", "value": "480px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Panel Primary Button",
+      "kind": "button",
+      "refersTo": "panel-button-primary",
+      "description": "The one blue action per context in the workspace.",
+      "html": "<button class=\"ds-pbtn\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>Registrar consulta</button>",
+      "css": ".ds-pbtn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 16px; border-radius: 999px; border: 1px solid #1a5fd6; background: #1a5fd6; color: #fff; font: 600 14px/1.2 Figtree, system-ui, sans-serif; cursor: pointer; transition: background-color 160ms cubic-bezier(.2,.8,.2,1), box-shadow 160ms cubic-bezier(.2,.8,.2,1); } .ds-pbtn:hover { background: #154fb4; border-color: #154fb4; box-shadow: 0 1px 3px rgb(26 95 214 / 30%); } .ds-pbtn:focus-visible { outline: 2px solid #1a5fd6; outline-offset: 2px; }"
+    },
+    {
+      "name": "Panel Outline and Danger Buttons",
+      "kind": "button",
+      "refersTo": "panel-button-outline",
+      "description": "Safe secondary choice next to a destructive text action kept apart.",
+      "html": "<div class=\"ds-row\"><button class=\"ds-obtn\">Conservar turno</button><button class=\"ds-dbtn\">Cancelar turno</button></div>",
+      "css": ".ds-row { display: flex; gap: 8px; } .ds-obtn, .ds-dbtn { min-height: 40px; padding: 8px 16px; border-radius: 999px; font: 600 14px/1.2 Figtree, system-ui, sans-serif; cursor: pointer; transition: background-color 160ms; } .ds-obtn { background: #fff; border: 1px solid #c9d0da; color: #3a4556; } .ds-obtn:hover { background: #f4f6f9; border-color: #b3bcc8; } .ds-dbtn { margin-left: auto; background: transparent; border: 1px solid transparent; color: #b3261e; padding: 8px 12px; } .ds-dbtn:hover { background: #fdeceb; } .ds-obtn:focus-visible, .ds-dbtn:focus-visible { outline: 2px solid #1a5fd6; outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Chips",
+      "kind": "chip",
+      "refersTo": "status-chip-pending",
+      "description": "The fixed four-state appointment vocabulary, always with a label.",
+      "html": "<div class=\"ds-chips\"><span class=\"ds-chip p\"><i></i>Pendiente</span><span class=\"ds-chip c\"><i></i>Confirmado</span><span class=\"ds-chip a\"><i></i>Atendido</span><span class=\"ds-chip x\"><i></i>Cancelado</span></div>",
+      "css": ".ds-chips { display: flex; flex-wrap: wrap; gap: 8px; } .ds-chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; border-radius: 999px; font: 600 13px/1.4 Figtree, system-ui, sans-serif; } .ds-chip i { width: 8px; height: 8px; border-radius: 50%; } .ds-chip.p { background: #fff5d9; color: #654900; } .ds-chip.p i { background: #e9a800; } .ds-chip.c { background: #e5eefd; color: #123f86; } .ds-chip.c i { background: #1a5fd6; } .ds-chip.a { background: #e4f4e8; color: #185b2c; } .ds-chip.a i { background: #1e8e3e; } .ds-chip.x { background: #f2f3f5; color: #5a6577; } .ds-chip.x i { background: #9aa3b0; }"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "panel-nav-item-current",
+      "description": "Agenda status filters; pressed state takes the blue wash.",
+      "html": "<div class=\"ds-filters\"><button class=\"ds-filter\" aria-pressed=\"true\">Todos</button><button class=\"ds-filter\" aria-pressed=\"false\">Pendiente</button></div>",
+      "css": ".ds-filters { display: flex; gap: 8px; } .ds-filter { min-height: 34px; padding: 0 14px; border: 1px solid #e1e5eb; border-radius: 999px; background: #fff; color: #3a4556; font: 500 14px/1 Figtree, system-ui, sans-serif; cursor: pointer; transition: background-color 160ms; } .ds-filter:hover { background: #f4f6f9; } .ds-filter[aria-pressed=\"true\"] { border-color: #1a5fd6; background: #e8f0fd; color: #123f86; font-weight: 700; } .ds-filter:focus-visible { outline: 2px solid #1a5fd6; outline-offset: 2px; }"
+    },
+    {
+      "name": "Panel Input",
+      "kind": "input",
+      "refersTo": "panel-input",
+      "description": "Labelled field; focus ring in blue, error only after interaction.",
+      "html": "<label class=\"ds-field\">DNI<span class=\"ds-hint\">7 a 9 números, sin puntos.</span><input pattern=\"[0-9]{7,9}\" placeholder=\"30111222\"></label>",
+      "css": ".ds-field { display: grid; gap: 6px; max-width: 320px; color: #3a4556; font: 600 14px/1.4 Figtree, system-ui, sans-serif; } .ds-hint { color: #5a6577; font-size: 13px; font-weight: 400; } .ds-field input { min-height: 42px; padding: 9px 12px; border: 1px solid #c9d0da; border-radius: 7px; background: #fff; color: #1b2330; font: 400 15px/1.4 Figtree, system-ui, sans-serif; transition: border-color 160ms, box-shadow 160ms; } .ds-field input:hover { border-color: #aab4c1; } .ds-field input:focus { outline: none; border-color: #1a5fd6; box-shadow: 0 0 0 3px rgb(26 95 214 / 18%); } .ds-field input:user-invalid { border-color: #b3261e; background: #fffafa; } .ds-field:has(:user-invalid) { color: #b3261e; }"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "panel-nav-item",
+      "description": "Pill rows; current screen in the blue wash with aria-current.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-item\" aria-current=\"page\" href=\"#\">Hoy</a><a class=\"ds-nav-item\" href=\"#\">Agenda<span class=\"ds-count\">2</span></a><a class=\"ds-nav-item\" href=\"#\">Pacientes</a></nav>",
+      "css": ".ds-nav { display: grid; gap: 2px; width: 232px; padding: 8px; background: #fff; } .ds-nav-item { display: flex; align-items: center; min-height: 42px; padding: 0 14px; border-radius: 999px; color: #3a4556; font: 500 15px/1 Figtree, system-ui, sans-serif; text-decoration: none; transition: background-color 160ms; } .ds-nav-item:hover { background: #f4f6f9; } .ds-nav-item[aria-current=\"page\"] { background: #e8f0fd; color: #123f86; font-weight: 700; } .ds-nav-item:focus-visible { outline: 2px solid #1a5fd6; outline-offset: 2px; } .ds-count { margin-left: auto; min-width: 24px; padding: 1px 8px; border-radius: 999px; background: #fff5d9; color: #654900; font-size: 12px; font-weight: 700; text-align: center; }"
+    },
+    {
+      "name": "Panel Card",
+      "kind": "card",
+      "refersTo": "panel-card",
+      "description": "White card on the calendar ground with the rest shadow.",
+      "html": "<div class=\"ds-ground\"><section class=\"ds-card\"><h3>Historia clínica</h3><p>Hipotiroidismo controlado.</p></section></div>",
+      "css": ".ds-ground { padding: 20px; background: #f1f3f6; } .ds-card { padding: 20px 22px; border: 1px solid #e1e5eb; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgb(27 35 48 / 6%), 0 1px 3px rgb(27 35 48 / 5%); font: 400 15px/1.5 Figtree, system-ui, sans-serif; color: #1b2330; } .ds-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 700; } .ds-card p { margin: 0; }"
+    },
+    {
+      "name": "Day Grid",
+      "kind": "custom",
+      "refersTo": "day-event-confirmed",
+      "description": "Signature component: hour rows, time-positioned blocks, red now line.",
+      "html": "<div class=\"ds-grid\"><div class=\"ds-hours\"><span>10:00</span><span>11:00</span><span>12:00</span></div><div class=\"ds-track\"><button class=\"ds-ev conf sel\" style=\"top:33px;height:45px\"><b>Laura Giménez</b>10:30 – 11:15</button><div class=\"ds-now\" style=\"top:110px\"></div><button class=\"ds-ev pend\" style=\"top:130px;height:30px\"><b>Carla Benítez</b>12:00 – 12:30</button></div></div>",
+      "css": ".ds-grid { display: grid; grid-template-columns: 56px 1fr; width: 420px; height: 192px; background: #fff; font: 400 13px/1.3 Figtree, system-ui, sans-serif; font-variant-numeric: tabular-nums; } .ds-hours { display: grid; grid-template-rows: repeat(3, 64px); color: #5a6577; font-size: 12px; } .ds-track { position: relative; border-left: 1px solid #e1e5eb; background: repeating-linear-gradient(#fff 0 63px, #edf0f4 63px 64px); } .ds-ev { position: absolute; left: 4px; right: 8px; display: flex; flex-direction: column; align-items: flex-start; padding: 4px 10px; border-radius: 6px; text-align: left; font: inherit; cursor: pointer; transition: box-shadow 180ms; } .ds-ev b { font-size: 14px; } .ds-ev.conf { background: #1a5fd6; border: 1px solid #1a5fd6; color: #fff; } .ds-ev.pend { flex-direction: row; gap: 8px; align-items: center; background: #fff5d9; border: 1px dashed #f0cb63; color: #654900; } .ds-ev:hover { box-shadow: 0 2px 6px rgb(27 35 48 / 10%), 0 8px 24px rgb(27 35 48 / 10%); } .ds-ev.sel { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1b2330; } .ds-now { position: absolute; left: -6px; right: 0; border-top: 2px solid #d93025; } .ds-now::before { content: \"\"; position: absolute; left: 0; top: -7px; width: 12px; height: 12px; border-radius: 50%; background: #d93025; }"
+    },
+    {
+      "name": "Public Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The public site's forest action (never used inside the workspace).",
+      "html": "<button class=\"ds-fbtn\">Solicitar un turno</button>",
+      "css": ".ds-fbtn { min-height: 48px; padding: 13px 22px; border: 1px solid #173f35; border-radius: 5px; background: #173f35; color: #fff; font: 600 14px/1.2 Manrope, sans-serif; cursor: pointer; transition: background-color 180ms; } .ds-fbtn:hover { background: #225647; border-color: #225647; } .ds-fbtn:focus-visible { outline: 3px solid #955e44; outline-offset: 4px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The consulting-room calendar (workspace) · A warm editorial consultation (public site)",
+    "overview": "NutriBalance has two visual worlds that never borrow from each other. The public site is a warm editorial consultation; the professional workspace is a consulting-room calendar. A working day laid out in plain sight: the hours, each appointment's state and the next patient are always readable at a glance. The feel is clear and dependable: blue pill buttons, white cards with a soft ambient shadow, no surprises.",
+    "keyCharacteristics": [
+      "Public: forest and ivory establish the identity; clay marks emphasis and keyboard focus; Source Serif 4 carries expression and Manrope carries controls.",
+      "Public: flat paper panels, fine borders and measured density support readable tasks; a text wordmark establishes identity without a photograph.",
+      "Workspace: one blue (#1a5fd6) for every primary action, the selected nav item and confirmed appointments.",
+      "Workspace: four fixed status colors (pending amber, confirmed blue, attended green, cancelled grey) that always come with a written label.",
+      "Workspace: Figtree throughout, with tabular numerals on every time, date and measurement.",
+      "Workspace: white cards on a cool grey ground, a soft ambient shadow, and pill-shaped controls."
+    ],
+    "rules": [
+      { "name": "The Two Worlds Rule", "body": "The public site and the professional workspace do not share palette, type or components. Forest, ivory, clay, sage and Source Serif never appear inside .cs; Calendar Blue and Figtree never appear on public pages.", "section": "colors" },
+      { "name": "The One Blue Rule", "body": "In the workspace, blue means \"act here\" or \"confirmed\". Don't use it for decoration, headings or illustrations.", "section": "colors" },
+      { "name": "The Status Legend Rule", "body": "The four status colors are fixed and always shown with their label (chip text, block text or the legend above the grid). Add no fifth status color.", "section": "colors" },
+      { "name": "The Two Reading Modes Rule", "body": "On public pages, use serif headlines and sans-serif operational text; preserve serif identity in the wordmark.", "section": "typography" },
+      { "name": "The Tabular Time Rule", "body": "Every time, date, phone number, DNI and measurement in the workspace uses tabular numerals, so columns line up when you scan the day.", "section": "typography" },
+      { "name": "The Flat Content Rule", "body": "On public pages, keep content panels flat; reserve overlay depth for dialog layers.", "section": "elevation" },
+      { "name": "The Ambient Shadow Rule", "body": "In the workspace, shadows always have a vertical offset and a soft blur. No colored glows and no hard offset shadows. The selected day block is marked by a 2px ink ring over a white gap, not by color alone.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep public pages on forest, ivory, paper, ink, muted, line, sage and clay, with Source Serif 4 for expression and Manrope for controls.",
+      "Do build every new workspace screen inside .cs with the --cs-* variables and Figtree, and start from today's agenda when deciding what a professional sees first.",
+      "Do pair every status color with its written label, and use the four fixed status colors for appointment state only.",
+      "Do keep one blue primary action per context and set destructive actions apart, behind a confirmation dialog whose focus starts on the safe choice.",
+      "Do use tabular numerals for times, dates, phones, DNI and measurements.",
+      "Do keep visible labels, show field errors only after interaction, and keep keyboard focus (2px blue outline, 2px offset) and reduced-motion support.",
+      "Do give every async view a skeleton, an empty state that offers the next action, and an error with a retry.",
+      "Do preserve the typographic identity of Mauricio Pelozo and the academic disclosure (\"Solo datos ficticios.\")."
+    ],
+    "donts": [
+      "Don't bring landing elements into the workspace: no forest, ivory, clay, serif headings or marketing slogans (\"Más tiempo para acompañar\").",
+      "Don't add generic SaaS dashboard furniture to the panel: hero-metric tiles, progress rings or rows of identical icon cards.",
+      "Don't add a colored bar down one side of a rounded card or block; status shows through fill, border, dot and label.",
+      "Don't use hard offset or glowing shadows, gradient text, or emoji as icons; icons come from Lucide at one stroke weight.",
+      "Don't add an unauthorized portrait, fabricated credentials, testimonials or claimed outcomes.",
+      "Don't turn every open editorial region of the public site into a rounded, shadowed card.",
+      "Don't describe a requested time preference as a guaranteed appointment; its pending state must stay legible.",
+      "Don't claim browser verification against the live API: the workspace was reviewed with fictitious data, and the public site from source and build only."
+    ]
+  }
+}
