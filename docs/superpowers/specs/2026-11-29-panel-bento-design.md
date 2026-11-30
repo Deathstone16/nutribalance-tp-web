@@ -35,4 +35,4 @@ Que el panel de la nutricionista se vea actual y atractivo, no un listado plano.
 
 ## Queda a criterio de quien implementa
 
-Espaciados finos, los textos de estados vacíos y la vista previa con datos ficticios (`/vista-previa-panel`, temporal).
+Espaciados finos, los textos de estados vacíos.

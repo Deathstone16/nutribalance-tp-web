@@ -20,15 +20,16 @@ import {
   ChevronRight,
   Copy,
   Home,
+  LayoutGrid,
   List,
   LogOut,
   Mail,
   Pencil,
   Phone,
   Plus,
-  RefreshCw,
   Search,
   Settings,
+  SquareKanban,
   UserPlus,
   Users,
   X,
@@ -43,7 +44,7 @@ type ModalState =
   | { kind: 'consultation'; appointment?: api.Appointment }
   | { kind: 'confirm'; appointment: api.Appointment; patient?: api.Patient }
   | { kind: 'cancel'; appointment: api.Appointment }
-  | { kind: 'appointment'; patient?: api.Patient }
+  | { kind: 'appointment'; patient?: api.Patient; date?: string }
   | null;
 type Summary = {
   patients: api.Page<api.Patient>;
@@ -57,6 +58,27 @@ const statusLabels: Record<api.AppointmentStatus, string> = {
   confirmed: 'Confirmado',
   attended: 'Atendido',
   cancelled: 'Cancelado',
+};
+/** Qué período mira la agenda. */
+type Period = 'dia' | 'semana' | 'mes' | 'rango';
+/** Cómo se muestra ese período. */
+type Layout = 'cuadricula' | 'lista' | 'kanban';
+const PERIODS = [
+  { value: 'dia', label: 'Día' },
+  { value: 'semana', label: 'Semana' },
+  { value: 'mes', label: 'Mes' },
+  { value: 'rango', label: 'Fechas' },
+] as const;
+const LAYOUTS = [
+  { value: 'cuadricula', label: 'Cuadrícula', icon: LayoutGrid },
+  { value: 'lista', label: 'Lista', icon: List },
+  { value: 'kanban', label: 'Kanban', icon: SquareKanban },
+] as const;
+const statusPlural: Record<api.AppointmentStatus, string> = {
+  pending: 'Pendientes',
+  confirmed: 'Confirmados',
+  attended: 'Atendidos',
+  cancelled: 'Cancelados',
 };
 const NAV = [
   { screen: 'Resumen', label: 'Hoy', icon: Home },
@@ -121,6 +143,73 @@ const initials = (name: string) =>
 const TINTS = ['blue', 'teal', 'slate', 'coral'] as const;
 const tint = (name: string) =>
   TINTS[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % TINTS.length];
+/** Lunes = 0 (la semana arranca el lunes, como en Argentina). */
+const weekdayIndex = (date: string) => (new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7;
+const weekStart = (date: string) => api.addDays(date, -weekdayIndex(date));
+function shiftMonth(date: string, months: number) {
+  const [year, month] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 10);
+}
+const monthEnd = (date: string) => api.addDays(shiftMonth(date, 1), -1);
+/** Días que ocupa el período elegido. */
+function periodRange(period: Period, anchor: string, from: string, to: string): [string, string] {
+  if (period === 'dia') return [anchor, anchor];
+  if (period === 'mes') return [anchor.slice(0, 8) + '01', monthEnd(anchor)];
+  if (period === 'rango') return [from, to];
+  const start = weekStart(anchor);
+  return [start, api.addDays(start, 6)];
+}
+/** Días que dibuja la cuadrícula: semanas completas cuando el período pasa de una semana. */
+function gridDays(start: string, end: string) {
+  const count = Math.round((Date.parse(end) - Date.parse(start)) / 864e5) + 1;
+  if (count <= 7) return { kind: 'time' as const, days: rangeDays(start, end) };
+  const first = weekStart(start),
+    last = api.addDays(weekStart(end), 6);
+  return { kind: 'month' as const, days: rangeDays(first, last) };
+}
+function rangeDays(start: string, end: string) {
+  const days: string[] = [];
+  for (let date = start; date <= end; date = api.addDays(date, 1)) days.push(date);
+  return days;
+}
+const MAX_RANGE_DAYS = 62;
+/** Trae todos los turnos del período, por tramos de hasta 21 días y con todas sus páginas. */
+async function listAll(from: string, to: string, status: string, signal: AbortSignal) {
+  const all: api.Appointment[] = [];
+  for (let start = from; start <= to; ) {
+    const candidate = api.addDays(start, 20),
+      end = candidate > to ? to : candidate;
+    for (let page = 1, pages = 1; page <= pages && page <= 25; page++) {
+      const result = await api.listAppointments(start, end, page, status, signal);
+      all.push(...result.data);
+      pages = result.meta.totalPages;
+    }
+    start = api.addDays(end, 1);
+  }
+  return all;
+}
+const monthTitle = (date: string) => {
+  const text = new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric' }).format(
+    new Date(date.slice(0, 8) + '15T12:00:00'),
+  );
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const fmtDate = (date: string, options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat('es-AR', options)
+    .format(new Date(date + 'T12:00:00'))
+    .replace(/\./g, '');
+function agendaTitle(period: Period, anchor: string, from: string, to: string) {
+  if (period === 'dia') return longDate(anchor);
+  if (period === 'mes') return monthTitle(anchor);
+  const [start, end] =
+    period === 'rango' ? [from, to] : [weekStart(anchor), api.addDays(weekStart(anchor), 6)];
+  if (start === end) return longDate(start);
+  if (start.slice(0, 4) !== end.slice(0, 4))
+    return `${fmtDate(start, { day: 'numeric', month: 'short', year: 'numeric' }).replace(/ de /g, ' ')} – ${fmtDate(end, { day: 'numeric', month: 'short', year: 'numeric' }).replace(/ de /g, ' ')}`;
+  return start.slice(0, 7) === end.slice(0, 7)
+    ? `${Number(start.slice(8))} – ${fmtDate(end, { day: 'numeric', month: 'long', year: 'numeric' })}`
+    : `${fmtDate(start, { day: 'numeric', month: 'short' }).replace(' de ', ' ')} – ${fmtDate(end, { day: 'numeric', month: 'short' }).replace(' de ', ' ')} ${end.slice(0, 4)}`;
+}
 /** Datos de una solicitud para precargar una ficha nueva. */
 function patientFromAppointment(appointment: api.Appointment): Partial<api.Patient> {
   const [firstName = '', ...rest] = appointment.contactName.trim().split(/\s+/);
@@ -167,9 +256,9 @@ export default function ExpressDashboard() {
     [appointments, setAppointments] = useState(() => emptyPage<api.Appointment>());
   const [search, setSearch] = useState(''),
     [patientPage, setPatientPage] = useState(1),
-    [appointmentPage, setAppointmentPage] = useState(1),
     [status, setStatus] = useState('');
-  const [agendaView, setAgendaView] = useState<'dia' | 'lista'>('dia'),
+  const [period, setPeriod] = useState<Period>('semana'),
+    [layout, setLayout] = useState<Layout>('cuadricula'),
     [day, setDay] = useState(today),
     [agendaSelected, setAgendaSelected] = useState(''),
     [focusId, setFocusId] = useState(''),
@@ -258,23 +347,25 @@ export default function ExpressDashboard() {
           const result = await api.listPatients(search, patientPage, controller.signal);
           if (sequence === requestSequence.current) setPatients(result);
         } else if (screen === 'Agenda') {
-          if (agendaView === 'dia') {
-            const result = await api.listAppointments(day, day, 1, status, controller.signal);
-            if (sequence === requestSequence.current) setAppointments(result);
-          } else {
-            if (!from || !to || from > to || to > api.addDays(from, 30))
-              throw new Error(
-                'Elegí un período de hasta 31 días, con la fecha final después de la inicial.',
-              );
-            const result = await api.listAppointments(
-              from,
-              to,
-              appointmentPage,
-              status,
-              controller.signal,
+          if (
+            period === 'rango' &&
+            (!from || !to || from > to || to > api.addDays(from, MAX_RANGE_DAYS - 1))
+          )
+            throw new Error(
+              `Elegí un período de hasta ${MAX_RANGE_DAYS} días, con la fecha final después de la inicial.`,
             );
-            if (sequence === requestSequence.current) setAppointments(result);
+          let [start, end] = periodRange(period, day, from, to);
+          if (layout === 'cuadricula') {
+            const grid = gridDays(start, end).days;
+            [start, end] = [grid[0], grid[grid.length - 1]];
           }
+          // El kanban siempre trae todos los estados: cada columna es uno.
+          const data = await listAll(start, end, layout === 'kanban' ? '' : status, controller.signal);
+          if (sequence === requestSequence.current)
+            setAppointments({
+              data,
+              meta: { page: 1, pageSize: data.length, total: data.length, totalPages: 1 },
+            });
         } else if (screen === 'Ficha' && patient) {
           const result = await api.listConsultations(patient.id, historyPage);
           if (sequence === requestSequence.current) setHistory(result);
@@ -298,9 +389,9 @@ export default function ExpressDashboard() {
     patientPage,
     from,
     to,
-    appointmentPage,
     status,
-    agendaView,
+    period,
+    layout,
     day,
     patient?.id,
     historyPage,
@@ -331,6 +422,20 @@ export default function ExpressDashboard() {
     };
   }, [focusPatientId, version]);
   const focusDetails = focusInfo?.id === focusPatientId ? focusInfo : null;
+  const selectedAppointment = appointments.data.find((item) => item.id === agendaSelected);
+  const [rangeStart, rangeEnd] = periodRange(period, day, from, to);
+  const grid =
+    rangeStart && rangeEnd && rangeStart <= rangeEnd
+      ? gridDays(rangeStart, rangeEnd)
+      : { kind: 'time' as const, days: [day] };
+  useEffect(() => {
+    if (!agendaSelected) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setAgendaSelected('');
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [agendaSelected]);
 
   function navigate(next: Screen) {
     detailSequence.current++;
@@ -339,7 +444,8 @@ export default function ExpressDashboard() {
   }
   function openDay(date: string, appointmentId = '') {
     setDay(date);
-    setAgendaView('dia');
+    setPeriod('dia');
+    if (screen !== 'Agenda') setLayout('cuadricula');
     setStatus('');
     setAgendaSelected(appointmentId);
     navigate('Agenda');
@@ -348,9 +454,65 @@ export default function ExpressDashboard() {
     setFrom(today);
     setTo(api.addDays(today, 30));
     setStatus('pending');
-    setAgendaView('lista');
-    setAppointmentPage(1);
+    setPeriod('rango');
+    setLayout('lista');
     navigate('Agenda');
+  }
+  function stepAgenda(direction: number) {
+    setAgendaSelected('');
+    setDay((current) =>
+      period === 'dia'
+        ? api.addDays(current, direction)
+        : period === 'mes'
+          ? shiftMonth(current, direction)
+          : api.addDays(current, 7 * direction),
+    );
+  }
+  function switchPeriod(next: Period) {
+    setAgendaSelected('');
+    if (next === 'rango' && period !== 'rango') {
+      // El rango arranca en lo que se estaba mirando.
+      const [start, end] = periodRange(period, day, from, to);
+      setFrom(start);
+      setTo(end);
+    }
+    setPeriod(next);
+  }
+  function switchLayout(next: Layout) {
+    setLayout(next);
+    setAgendaSelected('');
+  }
+  /** Saltar a una fecha puntual: se muestra en el período actual (o en el día, si era un rango). */
+  function goToDate(date: string) {
+    if (!date) return;
+    setAgendaSelected('');
+    setDay(date);
+    if (period === 'rango') setPeriod('dia');
+  }
+  function newAppointmentOn(date: string) {
+    if (date < today) setToast('No se pueden cargar turnos en días que ya pasaron.');
+    else openModal({ kind: 'appointment', date });
+  }
+  /** Mover una tarjeta en el kanban abre la acción que corresponde a ese cambio de estado. */
+  function moveAppointment(appointment: api.Appointment, target: api.AppointmentStatus) {
+    if (appointment.status === target) return;
+    if (target === 'confirmed') {
+      if (appointment.status !== 'pending')
+        setToast('Solo una solicitud pendiente puede pasar a confirmada.');
+      else if (!appointment.contactEmailConfirmed)
+        setToast('La persona todavía no confirmó su correo; el turno no se puede confirmar.');
+      else openModal({ kind: 'confirm', appointment });
+    } else if (target === 'cancelled') {
+      if (appointment.status !== 'pending' && appointment.status !== 'confirmed')
+        setToast('Ese turno ya no se puede cancelar.');
+      else openModal({ kind: 'cancel', appointment });
+    } else if (target === 'attended') {
+      if (appointment.status !== 'confirmed' || !appointment.patientId)
+        setToast('Para registrar la consulta, el turno tiene que estar confirmado y con ficha.');
+      else if (dayOf(appointment.startsAt) > today)
+        setToast('La consulta se puede registrar a partir del día del turno.');
+      else void registerFromAppointment(appointment);
+    } else setToast('Un turno no puede volver a pendiente.');
   }
   async function openPatient(patientId: string) {
     const sequence = ++detailSequence.current;
@@ -641,14 +803,6 @@ export default function ExpressDashboard() {
           />
         </form>
         <div className="nb-top-actions">
-          <button
-            className="nb-icon"
-            aria-label="Actualizar datos"
-            disabled={saving || loading}
-            onClick={refresh}
-          >
-            <RefreshCw size={18} />
-          </button>
           <button className="nb-btn primary" onClick={() => openModal({ kind: 'appointment' })}>
             <Plus size={17} aria-hidden="true" />
             <span className="nb-hide-sm">Nuevo turno</span>
@@ -776,222 +930,206 @@ export default function ExpressDashboard() {
 
         {screen === 'Agenda' && (
           <>
-            <div className="nb-pagehead">
-              <div>
-                <h1>Agenda</h1>
-                <p>
-                  {agendaView === 'dia'
-                    ? longDate(day) + (day === today ? ' · hoy' : '')
-                    : `Del ${api.dateText(from)} al ${api.dateText(to)}`}
-                </p>
-              </div>
-              <div className="nb-seg" role="group" aria-label="Vista de la agenda">
-                <button aria-pressed={agendaView === 'dia'} onClick={() => setAgendaView('dia')}>
-                  <CalendarDays size={16} aria-hidden="true" />
-                  Día
-                </button>
-                <button
-                  aria-pressed={agendaView === 'lista'}
-                  onClick={() => {
-                    setAgendaView('lista');
-                    setAppointmentPage(1);
-                  }}
-                >
-                  <List size={16} aria-hidden="true" />
-                  Lista
-                </button>
-              </div>
-            </div>
-            <div className="nb-toolbar">
-              {agendaView === 'dia' ? (
-                <div className="nb-daynav">
-                  <button
-                    className="nb-icon"
-                    aria-label="Día anterior"
-                    onClick={() => {
-                      setDay(api.addDays(day, -1));
-                      setAgendaSelected('');
-                    }}
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                  <button
-                    className="nb-btn ghost small"
-                    disabled={day === today}
-                    onClick={() => {
-                      setDay(today);
-                      setAgendaSelected('');
-                    }}
-                  >
-                    Hoy
-                  </button>
-                  <button
-                    className="nb-icon"
-                    aria-label="Día siguiente"
-                    onClick={() => {
-                      setDay(api.addDays(day, 1));
-                      setAgendaSelected('');
-                    }}
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                  <label className="nb-inline-field">
-                    <span className="sr-only">Ir a una fecha</span>
-                    <input
-                      type="date"
-                      value={day}
-                      onChange={(event) => {
-                        if (event.target.value) setDay(event.target.value);
+            <div className="nb-calbar">
+              <div className="nb-calnav">
+                {period !== 'rango' && (
+                  <>
+                    <button
+                      className="nb-btn ghost small"
+                      onClick={() => {
+                        setDay(today);
                         setAgendaSelected('');
                       }}
-                    />
-                  </label>
-                </div>
-              ) : (
-                <div className="nb-daynav">
-                  <label className="nb-inline-field">
-                    Desde
-                    <input
-                      type="date"
-                      value={from}
-                      onChange={(event) => {
-                        const start = event.target.value;
-                        setFrom(start);
-                        if (to < start || to > api.addDays(start, 30))
-                          setTo(api.addDays(start, 6));
-                        setAppointmentPage(1);
-                      }}
-                      required
-                    />
-                  </label>
-                  <label className="nb-inline-field">
-                    Hasta
-                    <input
-                      type="date"
-                      value={to}
-                      min={from}
-                      max={api.addDays(from, 30)}
-                      onChange={(event) => {
-                        setTo(event.target.value);
-                        setAppointmentPage(1);
-                      }}
-                      required
-                    />
-                  </label>
-                </div>
-              )}
-              <div className="nb-filters" role="group" aria-label="Filtrar por estado">
-                {[['', 'Todos'], ...Object.entries(statusLabels)].map(([value, label]) => (
+                    >
+                      Hoy
+                    </button>
+                    <button className="nb-icon" aria-label="Anterior" onClick={() => stepAgenda(-1)}>
+                      <ChevronLeft size={18} />
+                    </button>
+                    <button className="nb-icon" aria-label="Siguiente" onClick={() => stepAgenda(1)}>
+                      <ChevronRight size={18} />
+                    </button>
+                  </>
+                )}
+                <h1>{agendaTitle(period, day, from, to)}</h1>
+              </div>
+              <div className="nb-seg" role="group" aria-label="Período">
+                {PERIODS.map(({ value, label }) => (
                   <button
-                    key={value || 'all'}
-                    aria-pressed={status === value}
-                    className={value ? 'f-' + value : undefined}
-                    onClick={() => {
-                      setStatus(value);
-                      setAppointmentPage(1);
-                    }}
+                    key={value}
+                    aria-pressed={period === value}
+                    onClick={() => switchPeriod(value)}
                   >
-                    {label}
+                    <span>{label}</span>
                   </button>
                 ))}
               </div>
             </div>
-            {errorTile}
-            {agendaView === 'dia' ? (
-              <div className="nb-agenda">
-                <section className="nb-tile nb-grid-tile" aria-label={'Turnos del ' + longDate(day)}>
-                  {loading ? (
-                    <div className="nb-skel nb-skel-grid" aria-hidden="true" />
-                  ) : appointments.data.length ? (
-                    <HourGrid
-                      list={appointments.data}
-                      minute={day === today ? minute : null}
-                      selectedId={agendaSelected}
-                      onSelect={setAgendaSelected}
-                    />
-                  ) : (
-                    <Empty icon={<CalendarDays size={22} />} title="Día sin turnos">
-                      {status ? 'No hay turnos con ese estado.' : 'No hay turnos cargados este día.'}
-                      <button
-                        className="nb-btn ghost small"
-                        onClick={() => openModal({ kind: 'appointment' })}
-                      >
-                        <Plus size={16} aria-hidden="true" />
-                        Nuevo turno
-                      </button>
-                    </Empty>
-                  )}
-                </section>
-                <aside className="nb-tile nb-detail" aria-label="Detalle del turno">
-                  {(() => {
-                    const selected = appointments.data.find((item) => item.id === agendaSelected);
-                    if (!selected)
-                      return (
-                        <Empty icon={<CalendarCheck size={22} />} title="Elegí un turno">
-                          Tocá un turno de la grilla para ver los datos y las acciones.
-                        </Empty>
-                      );
-                    return (
-                      <AppointmentDetail
-                        appointment={selected}
-                        chip={<StatusChip appointment={selected} />}
-                        match={patientMatch(selected)}
-                        actions={appointmentActions(selected)}
-                        onClose={() => setAgendaSelected('')}
+            <div className="nb-toolbar nb-agenda-tools">
+              <div className="nb-agenda-left">
+                <div className="nb-seg nb-layout-seg" role="group" aria-label="Forma de ver la agenda">
+                  {LAYOUTS.map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      aria-pressed={layout === value}
+                      onClick={() => switchLayout(value)}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+                {period === 'rango' ? (
+                  <div className="nb-daynav">
+                    <label className="nb-inline-field">
+                      Desde
+                      <input
+                        type="date"
+                        value={from}
+                        onChange={(event) => {
+                          const start = event.target.value;
+                          setFrom(start);
+                          if (to < start || to > api.addDays(start, MAX_RANGE_DAYS - 1))
+                            setTo(api.addDays(start, 6));
+                        }}
+                        required
                       />
-                    );
-                  })()}
-                </aside>
+                    </label>
+                    <label className="nb-inline-field">
+                      Hasta
+                      <input
+                        type="date"
+                        value={to}
+                        min={from}
+                        max={api.addDays(from, MAX_RANGE_DAYS - 1)}
+                        onChange={(event) => setTo(event.target.value)}
+                        required
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <label className="nb-inline-field">
+                    Ir a la fecha
+                    <input
+                      type="date"
+                      value={day}
+                      onChange={(event) => goToDate(event.target.value)}
+                    />
+                  </label>
+                )}
               </div>
+              {layout !== 'kanban' && (
+                <div className="nb-filters" role="group" aria-label="Filtrar por estado">
+                  {[['', 'Todos'], ...Object.entries(statusLabels)].map(([value, label]) => (
+                    <button
+                      key={value || 'all'}
+                      aria-pressed={status === value}
+                      onClick={() => setStatus(value)}
+                    >
+                      {value && <span className={'nb-dot s-' + value} aria-hidden="true" />}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {layout === 'kanban' && (
+              <p className="nb-kanban-help">
+                Arrastrá una tarjeta a otra columna para confirmar el turno, cancelarlo o registrar la
+                consulta. También podés usar los botones de cada tarjeta.
+              </p>
+            )}
+            {errorTile}
+            {loading ? (
+              <div className="nb-tile nb-skel nb-skel-grid" aria-hidden="true" />
+            ) : layout === 'cuadricula' ? (
+              <section className="nb-tile nb-cal-tile" aria-label={agendaTitle(period, day, from, to)}>
+                {grid.kind === 'time' ? (
+                  <TimeGrid
+                    days={grid.days}
+                    list={appointments.data}
+                    today={today}
+                    minute={minute}
+                    selectedId={agendaSelected}
+                    onSelect={setAgendaSelected}
+                    onDayClick={(date) => openDay(date)}
+                    onSlotClick={newAppointmentOn}
+                  />
+                ) : (
+                  <MonthGrid
+                    days={grid.days}
+                    from={rangeStart}
+                    to={rangeEnd}
+                    list={appointments.data}
+                    today={today}
+                    onSelect={setAgendaSelected}
+                    onDayClick={(date) => openDay(date)}
+                  />
+                )}
+              </section>
+            ) : layout === 'kanban' ? (
+              <KanbanBoard
+                list={appointments.data}
+                today={today}
+                onMove={moveAppointment}
+                onSelect={setAgendaSelected}
+                renderActions={(appointment) => appointmentActions(appointment)}
+              />
             ) : (
               <section className="nb-tile" aria-label="Lista de turnos">
-                {loading ? (
-                  <div className="nb-skel nb-skel-list" aria-hidden="true" />
-                ) : appointments.data.length ? (
-                  <>
-                    {Object.entries(
-                      appointments.data
-                        .slice()
-                        .sort(byStart)
-                        .reduce<Record<string, api.Appointment[]>>((groups, item) => {
-                          (groups[dayOf(item.startsAt)] ??= []).push(item);
-                          return groups;
-                        }, {}),
-                    ).map(([date, items]) => (
-                      <div className="nb-daygroup" key={date}>
-                        <h2>
-                          <button className="nb-link plain" onClick={() => openDay(date)}>
-                            {longDate(date)}
-                          </button>
-                          <small>
-                            {items.length} {items.length === 1 ? 'turno' : 'turnos'}
-                          </small>
-                        </h2>
-                        <ul className="nb-rows">
-                          {items.map((appointment) => (
-                            <li key={appointment.id} className={'nb-row is-' + appointment.status}>
-                              <span className="nb-time">{api.localTime(appointment.startsAt)}</span>
-                              <Avatar name={appointment.contactName} />
-                              <div className="nb-grow">
-                                <strong>{appointment.contactName}</strong>
-                                <small>{contactLine(appointment)}</small>
-                                {patientMatch(appointment)}
-                              </div>
-                              <StatusChip appointment={appointment} />
-                              {appointmentActions(appointment)}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                    <Pagination meta={appointments.meta} onChange={setAppointmentPage} />
-                  </>
+                {appointments.data.length ? (
+                  Object.entries(
+                    appointments.data
+                      .slice()
+                      .sort(byStart)
+                      .reduce<Record<string, api.Appointment[]>>((groups, item) => {
+                        (groups[dayOf(item.startsAt)] ??= []).push(item);
+                        return groups;
+                      }, {}),
+                  ).map(([date, items]) => (
+                    <div className="nb-daygroup" key={date}>
+                      <h2>
+                        <button className="nb-link plain" onClick={() => openDay(date)}>
+                          {longDate(date)}
+                        </button>
+                        <small>
+                          {items.length} {items.length === 1 ? 'turno' : 'turnos'}
+                        </small>
+                      </h2>
+                      <ul className="nb-rows">
+                        {items.map((appointment) => (
+                          <li key={appointment.id} className={'nb-row is-' + appointment.status}>
+                            <span className="nb-time">{api.localTime(appointment.startsAt)}</span>
+                            <Avatar name={appointment.contactName} />
+                            <div className="nb-grow">
+                              <strong>{appointment.contactName}</strong>
+                              <small>{contactLine(appointment)}</small>
+                              {patientMatch(appointment)}
+                            </div>
+                            <StatusChip appointment={appointment} />
+                            {appointmentActions(appointment)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))
                 ) : (
                   <Empty icon={<CalendarDays size={22} />} title="Sin turnos en el período">
-                    Probá con otro rango de fechas o con otro estado.
+                    Probá con otro período o con otro estado.
                   </Empty>
                 )}
               </section>
+            )}
+            {selectedAppointment && (
+              <aside className="nb-sheet" aria-label="Detalle del turno">
+                <AppointmentDetail
+                  appointment={selectedAppointment}
+                  chip={<StatusChip appointment={selectedAppointment} />}
+                  match={patientMatch(selectedAppointment)}
+                  actions={appointmentActions(selectedAppointment)}
+                  onClose={() => setAgendaSelected('')}
+                />
+              </aside>
             )}
           </>
         )}
@@ -1315,6 +1453,7 @@ export default function ExpressDashboard() {
           {modal.kind === 'appointment' && (
             <NewAppointment
               initialPatient={modal.patient}
+              initialDate={modal.date}
               busy={saving}
               error={formError}
               today={today}
@@ -1653,58 +1792,270 @@ function WeekTile({
   );
 }
 
-const HOUR = 64;
-/** Grilla horaria vertical del día, estilo calendario. */
-function HourGrid({
+const HOUR = 52;
+/** Grilla tipo calendario: columnas por día y una fila por hora (vista Día y Semana). */
+function TimeGrid({
+  days,
   list,
+  today,
   minute,
   selectedId,
   onSelect,
+  onDayClick,
+  onSlotClick,
 }: {
+  days: string[];
   list: api.Appointment[];
-  minute: number | null;
+  today: string;
+  minute: number;
   selectedId: string;
   onSelect: (id: string) => void;
+  onDayClick: (date: string) => void;
+  onSlotClick: (date: string) => void;
 }) {
-  const { items, lanes, firstHour, lastHour } = layoutLanes(list);
+  const visible = list.filter((item) => days.includes(dayOf(item.startsAt)));
+  const { firstHour, lastHour } = layoutLanes(visible);
   const hours = Array.from({ length: lastHour - firstHour }, (_, index) => firstHour + index);
   const top = (value: number) => ((value - firstHour * 60) / 60) * HOUR;
+  const columns = { '--days': days.length } as React.CSSProperties;
   return (
-    <div className="nb-hours" style={{ height: hours.length * HOUR }}>
-      {hours.map((hour) => (
-        <div key={hour} className="nb-hour" style={{ top: top(hour * 60) }}>
-          <span>{String(hour).padStart(2, '0')}:00</span>
-        </div>
-      ))}
-      {minute !== null && minute >= firstHour * 60 && minute <= lastHour * 60 && (
-        <span className="nb-now-h" style={{ top: top(minute) }} aria-hidden="true" />
-      )}
-      <div className="nb-hours-events">
-        {items.map(({ appointment, start, end, lane }) => (
+    <div className={'nb-tg' + (days.length === 1 ? ' is-day' : '')} style={columns}>
+      <div className="nb-tg-head">
+        <span className="nb-tg-corner" aria-hidden="true" />
+        {days.map((date) => (
           <button
-            key={appointment.id}
-            className={
-              'nb-gev s-' + (awaitingEmail(appointment) ? 'waiting' : appointment.status) +
-              (selectedId === appointment.id ? ' is-selected' : '') +
-              (end - start < 40 ? ' is-short' : '')
-            }
-            style={{
-              top: top(start) + 1,
-              height: Math.max(26, top(end) - top(start) - 3),
-              left: `calc(${(lane / lanes) * 100}% + 2px)`,
-              width: `calc(${100 / lanes}% - 6px)`,
-            }}
-            aria-pressed={selectedId === appointment.id}
-            onClick={() => onSelect(appointment.id)}
+            key={date}
+            className={'nb-tg-day' + (date === today ? ' is-today' : '')}
+            aria-label={'Ver el día ' + longDate(date)}
+            onClick={() => onDayClick(date)}
           >
-            <strong>{appointment.contactName}</strong>
-            <span>
-              {api.localTime(appointment.startsAt)} ·{' '}
-              {awaitingEmail(appointment) ? 'Correo sin confirmar' : statusLabels[appointment.status]}
-            </span>
+            <small>{weekday(date)}</small>
+            <b>{Number(date.slice(8))}</b>
           </button>
         ))}
       </div>
+      <div className="nb-tg-body" style={{ height: hours.length * HOUR }}>
+        <div className="nb-tg-gutter" aria-hidden="true">
+          {hours.map((hour) => (
+            <span key={hour} style={{ top: top(hour * 60) }}>
+              {String(hour).padStart(2, '0')}:00
+            </span>
+          ))}
+        </div>
+        {days.map((date) => {
+          const { items, lanes } = layoutLanes(visible.filter((item) => dayOf(item.startsAt) === date));
+          return (
+            <div
+              key={date}
+              className={'nb-tg-col' + (date === today ? ' is-today' : '') + (date < today ? ' is-past' : '')}
+              style={{ backgroundSize: `100% ${HOUR}px` }}
+              title={date < today ? undefined : 'Tocá un espacio libre para cargar un turno'}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) onSlotClick(date);
+              }}
+            >
+              {date === today && minute >= firstHour * 60 && minute <= lastHour * 60 && (
+                <span className="nb-now-h" style={{ top: top(minute) }} aria-hidden="true" />
+              )}
+              {items.map(({ appointment, start, end, lane }) => (
+                <button
+                  key={appointment.id}
+                  className={
+                    'nb-gev s-' +
+                    (awaitingEmail(appointment) ? 'waiting' : appointment.status) +
+                    (selectedId === appointment.id ? ' is-selected' : '') +
+                    (end - start < 40 ? ' is-short' : '')
+                  }
+                  style={{
+                    top: top(start) + 1,
+                    height: Math.max(22, top(end) - top(start) - 3),
+                    left: `calc(${(lane / lanes) * 100}% + 2px)`,
+                    width: `calc(${100 / lanes}% - 5px)`,
+                  }}
+                  aria-pressed={selectedId === appointment.id}
+                  aria-label={`${api.localTime(appointment.startsAt)}, ${appointment.contactName}, ${awaitingEmail(appointment) ? 'correo sin confirmar' : statusLabels[appointment.status]}`}
+                  onClick={() => onSelect(appointment.id)}
+                >
+                  <strong>{appointment.contactName}</strong>
+                  <span>
+                    {api.localTime(appointment.startsAt)} – {api.localTime(appointment.endsAt)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Cuadrícula de semanas (mes o rango largo), con hasta tres turnos por día. */
+function MonthGrid({
+  days,
+  from,
+  to,
+  list,
+  today,
+  onSelect,
+  onDayClick,
+}: {
+  days: string[];
+  from: string;
+  to: string;
+  list: api.Appointment[];
+  today: string;
+  onSelect: (id: string) => void;
+  onDayClick: (date: string) => void;
+}) {
+  const names = days.slice(0, 7).map(weekday);
+  return (
+    <div className="nb-month">
+      <div className="nb-month-head" aria-hidden="true">
+        {names.map((name) => (
+          <span key={name}>{name}</span>
+        ))}
+      </div>
+      <div className="nb-month-grid">
+        {days.map((date) => {
+          const items = list
+            .filter((item) => dayOf(item.startsAt) === date)
+            .sort(byStart);
+          const shown = items.slice(0, 3);
+          return (
+            <div
+              key={date}
+              className={
+                'nb-mcell' +
+                (date < from || date > to ? ' is-out' : '') +
+                (date === today ? ' is-today' : '')
+              }
+            >
+              <button
+                className="nb-mday"
+                aria-label={`${longDate(date)}: ${items.length} ${items.length === 1 ? 'turno' : 'turnos'}`}
+                onClick={() => onDayClick(date)}
+              >
+                {Number(date.slice(8))}
+              </button>
+              {shown.map((appointment) => (
+                <button
+                  key={appointment.id}
+                  className={'nb-mev s-' + (awaitingEmail(appointment) ? 'waiting' : appointment.status)}
+                  onClick={() => onSelect(appointment.id)}
+                >
+                  <span>{api.localTime(appointment.startsAt)}</span>
+                  {appointment.contactName}
+                </button>
+              ))}
+              {items.length > shown.length && (
+                <button className="nb-mmore" onClick={() => onDayClick(date)}>
+                  +{items.length - shown.length} más
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const KANBAN_COLUMNS: api.AppointmentStatus[] = ['pending', 'confirmed', 'attended', 'cancelled'];
+/** Tablero por estado: arrastrar una tarjeta pide la acción que corresponde al cambio. */
+function KanbanBoard({
+  list,
+  today,
+  onMove,
+  onSelect,
+  renderActions,
+}: {
+  list: api.Appointment[];
+  today: string;
+  onMove: (appointment: api.Appointment, target: api.AppointmentStatus) => void;
+  onSelect: (id: string) => void;
+  renderActions: (appointment: api.Appointment) => ReactNode;
+}) {
+  const [dragId, setDragId] = useState(''),
+    [over, setOver] = useState('');
+  return (
+    <div className="nb-kanban">
+      {KANBAN_COLUMNS.map((column) => {
+        const items = list.filter((item) => item.status === column).sort(byStart);
+        return (
+          <section
+            key={column}
+            className={'nb-col c-' + column + (over === column ? ' is-over' : '')}
+            aria-labelledby={'col-' + column}
+            onDragOver={(event) => {
+              if (!dragId) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (over !== column) setOver(column);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver('');
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const moved = list.find((item) => item.id === dragId);
+              setOver('');
+              setDragId('');
+              if (moved) onMove(moved, column);
+            }}
+          >
+            <header className="nb-col-head">
+              <h2 id={'col-' + column}>
+                <span className={'nb-dot s-' + column} aria-hidden="true" />
+                {statusPlural[column]}
+              </h2>
+              <span className="nb-count">{items.length}</span>
+            </header>
+            <ul className="nb-col-list">
+              {items.map((appointment) => (
+                <li
+                  key={appointment.id}
+                  className={'nb-kcard' + (dragId === appointment.id ? ' is-dragging' : '')}
+                  draggable
+                  onDragStart={(event) => {
+                    setDragId(appointment.id);
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', appointment.id);
+                  }}
+                  onDragEnd={() => {
+                    setDragId('');
+                    setOver('');
+                  }}
+                >
+                  <button className="nb-kcard-main" onClick={() => onSelect(appointment.id)}>
+                    <span className="nb-kcard-when">
+                      {shortDate(dayOf(appointment.startsAt), today)} ·{' '}
+                      {api.localTime(appointment.startsAt)}
+                    </span>
+                    <span className="nb-kcard-who">
+                      <Avatar name={appointment.contactName} />
+                      <strong>{appointment.contactName}</strong>
+                    </span>
+                    <small>{contactLine(appointment)}</small>
+                  </button>
+                  {awaitingEmail(appointment) && (
+                    <span className="nb-chip s-waiting">Correo sin confirmar</span>
+                  )}
+                  {appointment.status === 'pending' && (
+                    <span className={appointment.patientId ? 'nb-match known' : 'nb-match'}>
+                      {appointment.patientId ? 'Paciente existente' : 'Sin ficha'}
+                    </span>
+                  )}
+                  {renderActions(appointment)}
+                </li>
+              ))}
+            </ul>
+            {!items.length && (
+              <p className="nb-col-empty">{dragId ? 'Soltá la tarjeta acá' : 'Sin turnos'}</p>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

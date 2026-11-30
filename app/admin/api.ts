@@ -73,7 +73,14 @@ export type Invitation = {
   consumidaEn: string | null;
   revocadaEn: string | null;
 };
-export type Plan = { id: string; name: string; patientLimit: number | null; modules: string[] };
+export type Plan = {
+  id: string;
+  name: string;
+  patientLimit: number | null;
+  modules: string[];
+  /** Ofertas publicadas y vigentes del plan. */
+  prices?: Price[];
+};
 export type Price = {
   id: string;
   mode: string;

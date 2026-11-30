@@ -1,4 +1,13 @@
-const UPSTREAM = 'https://api.neadev.com';
+const DEFAULT_UPSTREAM = 'https://api.neadev.com';
+/** API Express pública (por ejemplo, el servicio de Render). Solo HTTPS y solo el origen. */
+function configuredApiOrigin() {
+  const configured = process.env.EXPRESS_API_ORIGIN?.trim();
+  if (!configured) return DEFAULT_UPSTREAM;
+  const url = new URL(configured);
+  if (url.protocol !== 'https:' || url.origin !== configured.replace(/\/$/, ''))
+    throw new Error('Invalid API origin');
+  return url.origin;
+}
 const PREFIX = '/api/v1';
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const routes: [RegExp, string[]][] = [
@@ -76,7 +85,12 @@ export async function forwardExpress(request: Request) {
   }
   if (!isRead && request.headers.get('Origin') !== browserOrigin)
     return error(403, 'ORIGIN_INVALID', 'Volvé a abrir el formulario desde NutriBalance.');
-  let apiOrigin = UPSTREAM;
+  let apiOrigin: string;
+  try {
+    apiOrigin = configuredApiOrigin();
+  } catch {
+    return error(503, 'GATEWAY_MISCONFIGURED', 'La conexión con el consultorio requiere configuración.');
+  }
   if (localApi) {
     try {
       const local = new URL(localApi);

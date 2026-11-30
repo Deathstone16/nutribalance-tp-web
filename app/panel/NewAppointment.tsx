@@ -9,6 +9,7 @@ const message = (e: unknown) =>
 /** La profesional agenda a un paciente existente: elige ficha, fecha y horario; el turno nace confirmado. */
 export default function NewAppointment({
   initialPatient,
+  initialDate,
   busy,
   error,
   today,
@@ -16,6 +17,7 @@ export default function NewAppointment({
   onCancel,
 }: {
   initialPatient?: api.Patient;
+  initialDate?: string;
   busy: boolean;
   error: unknown;
   today: string;
@@ -27,7 +29,7 @@ export default function NewAppointment({
       null,
     ),
     [selected, setSelected] = useState<api.Patient | null>(initialPatient ?? null),
-    [date, setDate] = useState(''),
+    [date, setDate] = useState(initialDate ?? ''),
     [slotsState, setSlotsState] = useState<{
       date: string;
       slots: api.Slot[];
